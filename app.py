@@ -528,7 +528,7 @@ def _stats_block() -> dict:
         prints = []
 
     fin = fail = 0
-    dur = eng = pcost = fil = mcost = 0.0
+    dur = eng = pcost = fil = mcost = mpaid = 0.0
     durations = []
     months, models, days = {}, {}, {}
     rules = {"hand": 0.0, "orders": 0.0, "matrix": 0.0, "default": 0.0}
@@ -541,6 +541,7 @@ def _stats_block() -> dict:
         mc = r.get("filament_cost") or 0
         eng += r.get("energy_wh") or 0
         pcost += pc; fil += g; mcost += mc
+        mpaid += _paid_material_cost(r) or 0
         if st == "FINISH":
             fin += 1
         elif st == "FAILED":
@@ -613,6 +614,9 @@ def _stats_block() -> dict:
             "energy_wh": round(eng, 1), "power_cost": round(pcost, 4),
             "filament_g": round(fil, 1), "material_cost": round(mcost, 4),
             "total_cost": round(pcost + mcost, 4),
+            # at what the filament actually cost, order discounts applied
+            "material_cost_paid": round(mpaid, 4),
+            "total_cost_paid": round(pcost + mpaid, 4),
         },
         "by_month": [months[k] for k in sorted(months)][-12:],
         # a year of days; the page slices the window it wants to show
@@ -880,6 +884,9 @@ def _color_overrides() -> dict:
 def PRICES_FROM_ORDERS():
     return bool(FIL_CFG.get("prices_from_orders", True))
 _ORDER_PRICES: dict = {}
+# {SKU: paid / list}, e.g. 0.8 after a 20 % sale. Only for the second, "what it
+# cost me" figure - prints themselves stay costed at list price.
+_ORDER_PAID_RATIO: dict = {}
 
 
 # {fkey: EUR per kg} typed in by hand on the Filament page. Beats every other
@@ -953,13 +960,54 @@ def _rebuild_order_prices() -> None:
     except Exception as e:
         print(f"[filament] could not read purchases for pricing: {e}")
         return
+    paid, listed = {}, {}
     for p in reversed(rows):                  # oldest first, newest overwrites
         sku = filament_catalog.sku_from_code(p.get("code"))
         unit, grams = p.get("list_price"), p.get("grams_each")
         if sku and unit and grams:
             prices[sku] = round(float(unit) / (float(grams) / 1000.0), 4)
+            # the discount, as a share of list: summed over every order of the
+            # SKU, so one sale and one full-price order average out
+            total = p.get("total_price")
+            if total is not None and float(unit) > 0:
+                paid[sku] = paid.get(sku, 0.0) + float(total)
+                listed[sku] = listed.get(sku, 0.0) + float(unit) * float(p.get("spools") or 1)
     _ORDER_PRICES.clear()
     _ORDER_PRICES.update(prices)
+    _ORDER_PAID_RATIO.clear()
+    _ORDER_PAID_RATIO.update({s: round(paid[s] / listed[s], 6)
+                              for s in paid if listed.get(s)})
+
+
+def _paid_material_cost(row: dict):
+    """What a print's filament cost at the price actually PAID - the stored
+    figure is at list price on purpose (see `_rebuild_order_prices`), this is
+    the second number beside it, never a replacement.
+
+    Only lines priced from an order have a discount to apply: a price set by
+    hand already is what was paid, and a brand x material guess knows nothing
+    about what was paid. Worked out at read time from the stored per-slot lines,
+    so a newly logged order changes it without re-costing anything, and scaled
+    onto the stored total so a manual grams override carries over.
+    """
+    stored = row.get("filament_cost")
+    if not stored:
+        return stored
+    try:
+        entries = json.loads(row.get("filament_detail") or "[]") or []
+    except (TypeError, ValueError):
+        return stored
+    listed = paid = 0.0
+    for e in entries:
+        c = float(e.get("cost") or 0)
+        rule = str(e.get("rule") or "")
+        ratio = (_ORDER_PAID_RATIO.get(rule[6:].strip().upper(), 1.0)
+                 if rule.startswith("order ") else 1.0)
+        listed += c
+        paid += c * ratio
+    if listed <= 0:
+        return stored
+    return round(float(stored) * paid / listed, 4)
 
 
 _rebuild_order_prices()
@@ -2459,6 +2507,10 @@ def api_prints():
         # total is derived, never stored, so it can't go stale when either half
         # is recalculated
         r["total_cost"] = round((r.get("cost") or 0) + (r.get("filament_cost") or 0), 4)
+        # the same print at what the filament actually cost (order discounts)
+        r["filament_cost_paid"] = _paid_material_cost(r)
+        r["total_cost_paid"] = round((r.get("cost") or 0)
+                                     + (r["filament_cost_paid"] or 0), 4)
         if r.get("filament_detail"):
             try:
                 r["filament_detail"] = _name_detail_colors(

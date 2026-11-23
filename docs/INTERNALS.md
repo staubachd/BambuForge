@@ -283,6 +283,11 @@ A few behaviours are non-obvious because the printer's raw data is messy:
   than replacing that filament will be, and a quote built on it comes out under
   the real figure — the same reasoning that makes every total round up. The
   Filament page shows both numbers, so the saving stays visible where it belongs.
+  Prints carry the paid figure as a *second* number (`filament_cost_paid`,
+  `total_cost_paid`), derived at read time and never stored: each per-slot line
+  priced from an order is scaled by that SKU's paid ÷ list ratio, summed over
+  every order of it. Hand-set prices already are what was paid, and matrix
+  guesses know no discount, so both stay as they are.
 
 - **A learned price only applies to a spool the RFID tag vouches for.** A
   third-party spool sliced with a Bambu profile reports a Bambu SKU, so pricing it

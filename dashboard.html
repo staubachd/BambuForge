@@ -668,6 +668,31 @@
   .htab .nm .orig{font-weight:400; color:var(--text-3); font-size:11.5px; margin-left:6px}
   .htab .nm .mw-h{flex:none; color:var(--accent); text-decoration:none; font-weight:700; font-size:13px}
   .htab .nm .mw-h:hover{text-decoration:underline}
+  /* The history is thirteen columns, and on a laptop (MacBook Air: ~1050 px
+     beside the rail) the total - the one figure everybody came for - ended up
+     past the right edge. Measured against the table's own box, not the window,
+     so the rail and the look don't matter: the split columns go first (the
+     total's tooltip and the detail panel still carry them), then energy, then
+     layers, and the name gives up width on the way. The scroll stays as the
+     last resort for a phone. */
+  .hist-scroll{overflow-x:auto; container-type:inline-size}
+  @container (max-width:1240px){
+    .htab .c-pow, .htab .c-fcost{display:none}
+    .htab .nm{max-width:260px}
+  }
+  @container (max-width:1020px){
+    .htab .c-wh{display:none}
+    .htab .nm{max-width:220px}
+  }
+  @container (max-width:900px){
+    .htab .c-lay{display:none}
+    .htab .nm{max-width:190px}
+  }
+  @container (max-width:780px){
+    .htab .c-g{display:none}
+    .htab .nm{max-width:160px}
+    .htab{min-width:0}
+  }
   /* delete: revealed on row hover so it can't be hit by accident while scanning */
   .htab .del{width:1%; padding-right:0; text-align:right}
   .htab .del-btn{border:0; background:none; cursor:pointer; color:var(--text-3); font:inherit;
@@ -2039,6 +2064,10 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
       </button>
       <button class="icon-btn" id="themeBtn" title="Toggle theme" aria-label="Toggle theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
+      <!-- back to the MainForge start page; its own favicon, inline so it shows
+           even while the web station is down. The href is set by the script:
+           MainForge lives on port 80 of whichever host this page was opened on -->
+      <a class="icon-btn mf-link" id="mainforgeLink" href="/mainforge/" title="MainForge" aria-label="MainForge"><svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="3" fill="#201e1d"/><rect x="5" y="5" width="10" height="10" fill="#ec3013"/><rect x="17" y="5" width="10" height="10" fill="#f3f2f2"/><rect x="5" y="17" width="10" height="10" fill="#f3f2f2"/><rect x="17" y="17" width="10" height="10" fill="#f3f2f2"/></svg></a>
     </div>
   </header>
 
@@ -2338,7 +2367,7 @@
         <button class="wbtn" id="histUngroupBtn" data-i18n="Ungroup">Ungroup</button>
         <button class="wbtn" id="histSelClear" data-i18n="Clear selection">Clear selection</button>
       </div>
-      <div style="overflow-x:auto">
+      <div class="hist-scroll">
         <table class="htab" id="histTable"><tbody></tbody></table>
       </div>
       <!-- The history is paged. Older prints are fetched on request instead of
@@ -2861,6 +2890,8 @@ const DE = {
   "Could not save the name.":"Der Name konnte nicht gespeichert werden.",
   "Bought":"Gekauft", "Left":"Übrig", "Spent":"Ausgegeben",
   "actually paid":"tatsächlich bezahlt",
+  "At price paid":"Zum Kaufpreis",
+  "at the price actually paid":"zum tatsächlich bezahlten Filamentpreis",
   "more used than bought — older orders are missing from the log":
     "mehr verbraucht als gekauft – ältere Bestellungen fehlen im Protokoll",
   // purchases
@@ -3271,6 +3302,9 @@ $("langSeg").addEventListener("click", e=>{
 });
 applyStatic();
 
+// MainForge sits on the web station (port 80) of the same NAS, whatever name
+// or address this page was opened under
+$("mainforgeLink").href = location.protocol + "//" + location.hostname + "/mainforge/";
 $("themeBtn").addEventListener("click", ()=>{
   const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = t;
@@ -4583,6 +4617,11 @@ function money(v, cur){
   if(v==null || v===0) return "—";
   return fmtMoney(ceil2(v), cur);
 }
+// Is the at-price-paid figure worth a second number? Only when it would show
+// differently - a cent of float noise is not a discount.
+function paidDiffers(list, paid){
+  return paid != null && list != null && ceil2(paid) !== ceil2(list);
+}
 // The amount in the page's language: "3,87 €" in German, "€ 3.87" in English.
 // Rounding is the caller's (money() rounds up); this only writes it down.
 function fmtMoney(x, cur){
@@ -4719,9 +4758,9 @@ function renderPrints(allRows, cur){
   }
   tb.innerHTML =
     `<tr><th class="sel"></th><th>${t("Started")}</th><th>${t("Job")}</th><th>${t("Result")}</th>
-         <th class="num">${t("Layers")}</th><th class="num">${t("Duration")}</th>
-         <th class="num">${t("Energy")}</th><th class="num">${t("Power")}&nbsp;€</th>
-         <th class="num">${t("Filament")}</th><th class="num">${t("Filament")}&nbsp;€</th>
+         <th class="num c-lay">${t("Layers")}</th><th class="num">${t("Duration")}</th>
+         <th class="num c-wh">${t("Energy")}</th><th class="num c-pow">${t("Power")}&nbsp;€</th>
+         <th class="num c-g">${t("Filament")}</th><th class="num c-fcost">${t("Filament")}&nbsp;€</th>
          <th class="num">${t("Total")}</th><th class="del"></th><th class="exp"></th></tr>` +
     items.map(it=>{
       if(it.divider)
@@ -4817,20 +4856,24 @@ function printRow(r, cur){
               running ? t("running") : t(FINAL_LABEL[r.final_state] || r.final_state || "—")}</span>${
               r.error_code?`<div class="err-sub err-clr" data-job="${esc(r.job_id)}"
                 title="${t("wrong error? click to clear it")}">${esc(r.error_code)}</div>`:""}</td>
-        <td class="num lh-cell" data-job="${esc(r.job_id)}" data-lh="${r.layer_h_manual ?? ""}"
+        <td class="num lh-cell c-lay" data-job="${esc(r.job_id)}" data-lh="${r.layer_h_manual ?? ""}"
             data-auto="${r.layer_h ?? ""}" title="${lhTitle(r)}">${r.total_layers ?? "—"}${
               lhOf(r) != null ? `<div class="lh-sub">${fmtLH(lhOf(r))}${
                 r.layer_h_manual != null ? " *" : ""}</div>` : ""}</td>
         <td class="num${running ? " dur" : ""}" ${running
             ? `data-job="${esc(r.job_id)}" title="${t("never finished — click to set how long it took")}"` : ""}>${
           fmtDur(r.started_at, r.ended_at)}</td>
-        <td class="num">${r.energy_wh!=null ? r.energy_wh.toFixed(0)+" Wh" : "—"}</td>
-        <td class="num">${money(r.cost, cur)}</td>
-        <td class="num fil" data-job="${r.job_id}" data-g="${r.filament_g_manual ?? ""}"
+        <td class="num c-wh">${r.energy_wh!=null ? r.energy_wh.toFixed(0)+" Wh" : "—"}</td>
+        <td class="num c-pow">${money(r.cost, cur)}</td>
+        <td class="num fil c-g" data-job="${r.job_id}" data-g="${r.filament_g_manual ?? ""}"
             title="${filTitle(r)}">${
               grams!=null ? grams.toFixed(1)+" g" + (r.filament_g_manual!=null?" *":"") : "—"}</td>
-        <td class="num">${money(r.filament_cost, cur)}</td>
-        <td class="num" style="font-weight:700">${money(r.total_cost, cur)}</td><!-- ceil-2dp -->
+        <td class="num c-fcost">${money(r.filament_cost, cur)}</td>
+        <td class="num" style="font-weight:700" title="${t("Power")} ${money(r.cost, cur)} + ${
+            t("Material")} ${money(r.filament_cost, cur)}${paidDiffers(r.total_cost, r.total_cost_paid)
+            ? ` · ${t("at the price actually paid")}: ${money(r.total_cost_paid, cur)}` : ""}">${
+            money(r.total_cost, cur)}${paidDiffers(r.total_cost, r.total_cost_paid)
+            ? `<div class="lh-sub" style="font-weight:400">${t("paid")} ${money(r.total_cost_paid, cur)}</div>` : ""}</td><!-- ceil-2dp -->
         <td class="del"><button class="del-btn" type="button"
             data-job="${esc(r.job_id)}" data-name="${esc(r.label || auto)}"
             title="${t("delete this print")}" aria-label="${t("delete this print")}">✕</button></td><!-- a genuinely live print is refused server-side -->
@@ -4957,6 +5000,10 @@ function detailRow(r, cur){
         ${line("Power", money(r.cost, cur))}
         ${line("Material", money(r.filament_cost, cur))}
         ${line("Total", `<b>${money(r.total_cost, cur)}</b>`)}
+        ${paidDiffers(r.total_cost, r.total_cost_paid)
+          ? line("At price paid", `${money(r.total_cost_paid, cur)}
+              <span style="color:var(--text-3)">(${t("material")} ${money(r.filament_cost_paid, cur)})</span>`)
+          : ""}
       </div>
     </div>
     ${sliceBlock(r)}
@@ -5279,22 +5326,27 @@ async function loadStats(){
   statCur = cur; statDays = d.by_day || [];
   drawDayChart();
   const sr = tt.success_rate==null ? "—" : Math.round(tt.success_rate*100)+"%";
+  // the list-price total stays the headline; what was paid rides along under it
+  const paidNote = paidDiffers(tt.total_cost, tt.total_cost_paid)
+    ? ` · ${t("paid")} ${money(tt.total_cost_paid, cur)}` : "";
+  const matPaid = paidDiffers(tt.material_cost, tt.material_cost_paid)
+    ? ` · ${t("paid")} ${money(tt.material_cost_paid, cur)}` : "";
   const kpi = ([l,v,s], i)=>`<div class="kpi${i===0 ? " lead" : ""}"><span class="kl">${t(l)}</span><span class="kv">${v}</span><span class="ks">${s}</span></div>`;
   $("statKpis").innerHTML = [
-    ["Total cost", money(tt.total_cost, cur), d.by_month && d.by_month.length
-      ? `${t("since")} ${monLabel(d.by_month[0].month)}` : ""],
+    ["Total cost", money(tt.total_cost, cur), (d.by_month && d.by_month.length
+      ? `${t("since")} ${monLabel(d.by_month[0].month)}` : "") + paidNote],
     ["Total prints", tt.prints ?? 0, tt.prints ? `Ø ${money(tt.total_cost / tt.prints, cur)} ${t("per print")}` : ""],
     ["Success rate", sr, `${tt.finished||0} ✓ · ${tt.failed||0} ✗`],
     ["Print time", durH(tt.print_seconds), `${t("avg")} ${durH(tt.avg_seconds)}`],
-    ["Filament", kgF(tt.filament_g), money(tt.material_cost, cur)],
+    ["Filament", kgF(tt.filament_g), money(tt.material_cost, cur) + matPaid],
     ["Energy", kwhF(tt.energy_wh), money(tt.power_cost, cur)],
   ].map(kpi).join("");
   // the same totals as a strip above the history table
   $("histKpis").innerHTML = [
     ["Total prints", tt.prints ?? 0, `${tt.finished||0} ✓ · ${tt.failed||0} ✗`],
-    ["Total cost", money(tt.total_cost, cur), tt.prints ? `Ø ${money(tt.total_cost / tt.prints, cur)} ${t("per print")}` : ""],
+    ["Total cost", money(tt.total_cost, cur), (tt.prints ? `Ø ${money(tt.total_cost / tt.prints, cur)} ${t("per print")}` : "") + paidNote],
     ["Energy", kwhF(tt.energy_wh), money(tt.power_cost, cur)],
-    ["Filament", kgF(tt.filament_g), money(tt.material_cost, cur)],
+    ["Filament", kgF(tt.filament_g), money(tt.material_cost, cur) + matPaid],
   ].map(([l,v,s])=>`<div class="card kpi"><span class="kl">${t(l)}</span><span class="kv">${v}</span><span class="ks">${s}</span></div>`).join("");
 
   // cost per month, as columns: material under power, the total on top

@@ -32,7 +32,9 @@ const ctx = {
 vm.createContext(ctx);
 // detailRow leans on these; grabbed from the page rather than stubbed, so the
 // panel is exercised with the real precedence and the real formatting
-for (const fn of ["function fmtLH(", "function lhOf(", "function fmtMin(",
+// ceil2 is a one-liner, so it is taken by its line rather than grabbed
+vm.runInContext(lines.find(l => l.startsWith("function ceil2(")), ctx);
+for (const fn of ["function paidDiffers(", "function fmtLH(", "function lhOf(", "function fmtMin(",
                   "function sliceBlock(", "function slotLine(",
                   "function mwBriefBlock(", "function detailRow("]) {
   vm.runInContext(grab(fn), ctx);
@@ -127,6 +129,17 @@ if (/undefined|null|NaN/.test(h))
 if (/hexchip/.test(h)) throw new Error("a slot with no colour offered a code to copy");
 console.log("a slot with no recorded colour shows no swatch colour and no code");
 
+// --- the price actually paid rides along, only when it differs -------------
+h = detail({...BASE, filament_cost: 2.5, total_cost: 2.55,
+            filament_cost_paid: 2.0, total_cost_paid: 2.05});
+if (!/At price paid/.test(h) || !/€ 2\.05/.test(h))
+  throw new Error("a discounted print does not show what it cost at the price paid");
+h = detail({...BASE, filament_cost: 2.5, total_cost: 2.55,
+            filament_cost_paid: 2.5, total_cost_paid: 2.55});
+if (/At price paid/.test(h))
+  throw new Error("an undiscounted print repeats its total as the price paid");
+console.log("the at-price-paid line shows for a discount and stays away without one");
+
 // --- the table stays aligned ------------------------------------------------
 // Every full-width row must span exactly as many columns as the header has, or
 // it tears the alignment of the whole table.
@@ -144,6 +157,22 @@ for (const [what, re] of Object.entries({
     throw new Error(`the ${what} spans ${m[1]} columns; the header has ${cols}`);
 }
 console.log(`${cols} columns, and all three full-width rows span them`);
+
+// --- on a laptop the total must not end up past the right edge -------------
+// Narrow tables shed columns instead of scrolling the total out of view; the
+// total itself must never be one of them.
+const hdr = head.slice(0, head.indexOf("` +"));
+const totTh = hdr.match(/<th class="([^"]*)">\$\{t\("Total"\)\}<\/th>/);
+if (!totTh || /\bc-/.test(totTh[1])) throw new Error("the Total column can be hidden");
+for (const c of ["c-pow", "c-fcost", "c-wh", "c-lay", "c-g"]) {
+  if (!new RegExp(`<th class="[^"]*\\b${c}\\b`).test(hdr))
+    throw new Error(`the header has no ${c} column to shed`);
+  if (!new RegExp(`@container[^{]*\\{[^}]*\\.${c}\\b`).test(html))
+    throw new Error(`nothing sheds ${c} on a narrow table`);
+}
+if (!/\.hist-scroll\{[^}]*container-type:inline-size/.test(html))
+  throw new Error("the history table's box is no longer a size container");
+console.log("a narrow table sheds the split columns, never the total");
 
 // --- and the day filter drills into this same table ------------------------
 if (!/dayFilter\s*\n?\s*\?\s*allRows\.filter/.test(src))

@@ -13,20 +13,30 @@ APP_DIR=/volume1/apps/bambuforge
 PY="$APP_DIR/venv/bin/python3"
 PIDFILE="$APP_DIR/app.pid"
 
-# Already running? do nothing (this is what keeps the watchdog from spawning
-# duplicates). Called as `restart`, wait for the old process to die first -
-# otherwise `kill ...; sh start.sh` races and silently starts nothing.
-if [ "$1" = "restart" ] && [ -f "$PIDFILE" ]; then
-    OLD=$(cat "$PIDFILE" 2>/dev/null)
-    kill "$OLD" 2>/dev/null
+# The pidfile survives an unclean shutdown (power loss, crash); after a reboot
+# its PID may belong to some unrelated process. Only trust it if that process
+# really runs our app.py - otherwise the watchdog would skip the start, and
+# `restart` would kill a stranger.
+running() {
+    PID=$(cat "$PIDFILE" 2>/dev/null)
+    [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null \
+        && tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null | grep -q "$APP_DIR/app.py"
+}
+
+# Called as `restart`, wait for the old process to die first - otherwise
+# `kill ...; sh start.sh` races and silently starts nothing.
+if [ "$1" = "restart" ] && running; then
+    kill "$PID" 2>/dev/null
     i=0
-    while kill -0 "$OLD" 2>/dev/null && [ $i -lt 15 ]; do
+    while running && [ $i -lt 15 ]; do
         sleep 1
         i=$((i + 1))
     done
 fi
 
-if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+# Already running? do nothing (this is what keeps the watchdog from spawning
+# duplicates).
+if running; then
     exit 0
 fi
 

@@ -370,6 +370,9 @@ Then add a second, **scheduled** task running the same line every 5 minutes as a
 watchdog. `start.sh` is idempotent — it starts the app only if it is not already
 running — so the watchdog is safe.
 
+> Older tasks that call `sh /volume1/apps/bambuforge/start.sh` (without `deploy/`)
+> still work: that file just hands over to `deploy/start.sh`.
+
 #### 7. Open it
 
 **`http://<NAS-IP>:8770`**. Bookmark it; that is the whole app.

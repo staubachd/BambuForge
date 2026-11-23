@@ -85,7 +85,7 @@ console.log("the editor offers the last height used, and nothing when there is n
 // Both have to carry job and current value, or the click handler opens an
 // editor that saves to nowhere.
 const rowFn = grab("function printRow(");
-if (!/class="num lh-cell"/.test(rowFn)) throw new Error("the layers cell is not editable");
+if (!/class="num lh-cell[^"]*"/.test(rowFn)) throw new Error("the layers cell is not editable");
 for (const need of ['data-job=', 'data-lh=']) {
   if (!rowFn.includes(need)) throw new Error(`the layers cell has no ${need}`);
 }
@@ -183,6 +183,8 @@ console.log("the slicer panel shows the plate name, the settings and the estimat
 // 767 layers of a "0.12mm" profile is 92.04 mm by arithmetic and 65.96 mm in
 // fact, because that plate used a height range modifier. The multiplication
 // shipped once and was wrong by 40%; the only honest source is max_z_height.
+vm.runInContext(lines.find(l => l.startsWith("function ceil2(")), ctx);
+vm.runInContext(grab("function paidDiffers("), ctx);
 vm.runInContext(grab("function detailRow("), ctx);
 Object.assign(ctx, {
   money: (v, c) => `${c} ${Number(v || 0).toFixed(2)}`,
