@@ -178,6 +178,11 @@ def parse_report(raw: dict) -> dict:
             # "heated" is the reliable in-use signal: nozzle.tar_id stays 0 even
             # when the *second* nozzle is the one printing, so it can't be used.
             "active": bool(tgt),
+            # what this nozzle holds: AMS id << 8 | tray, 0xFFFF for nothing.
+            # The printer never says how many filament changes a print makes;
+            # watching this move is how they are counted when the sliced file
+            # is not on the drive to say.
+            "slot_now": _num(ext.get("snow")),
         }
     # emit in physical order (main nozzle first), labelled as the machine is
     nozzles = []

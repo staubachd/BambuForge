@@ -2697,6 +2697,10 @@ const DE = {
   "Plate":"Platte", "Profile":"Profil", "Nozzle":"Düse", "First layer":"Erste Schicht",
   "Infill":"Füllung", "Walls":"Wände", "Supports":"Stützen", "none":"keine",
   "Filament changes":"Filamentwechsel", "still to come":"noch ausstehend",
+  "so far":"bisher",
+  "total from the last run of this plate":"Gesamtzahl vom letzten Druck dieser Platte",
+  "counted as they happen - the sliced file is not on the printer's drive, so the total is not known":
+    "live mitgezählt - die geslicte Datei liegt nicht auf dem Druckerspeicher, die Gesamtzahl ist daher unbekannt",
   "not known yet - read from the sliced file early in the print":
     "noch nicht bekannt – wird zu Beginn des Drucks aus der gesliceten Datei gelesen",
   "Slicer weight":"Slicer-Gewicht", "Estimated":"Geschätzt",
@@ -3816,11 +3820,18 @@ function render(s){
   $("endTime").textContent = endTxt;
   $("liveLayers").textContent = layerTxt;
   // done / total, like the layer; the title says how many are still to come
+  // Counted live (fc.counted) when the sliced file is not on the drive: then
+  // the total is the last finished run of the same plate, or not known at all.
   const fc = j.fil_changes;
+  const fcTotal = fc && fc.total != null;
   $("liveChanges").textContent = !fc ? "—"
-    : fc.total === 0 ? t("none") : `${fc.done} / ${fc.total}`;
+    : fc.total === 0 && !fc.done ? t("none")
+    : fcTotal ? `${fc.done} / ${fc.total}` : String(fc.done);
+  const fcLeft = fcTotal && fc.total ? `${Math.max(0, fc.total - fc.done)} ${t("still to come")}` : "";
   $("liveChanges").title = !fc ? t("not known yet - read from the sliced file early in the print")
-    : fc.total ? `${Math.max(0, fc.total - fc.done)} ${t("still to come")}` : "";
+    : !fc.counted ? fcLeft
+    : fcTotal ? `${fcLeft} - ${t("total from the last run of this plate")}`
+    : t("counted as they happen - the sliced file is not on the printer's drive, so the total is not known");
   $("liveEta").textContent = etaTxt;
   $("liveEnd").textContent = endTxt;
   const feeding = activeTray(s);
@@ -3828,8 +3839,8 @@ function render(s){
   $("liveFil").title = trayTitle(feeding);
   // the hero's copy of the changes, with what is still to come under it
   $("heroChanges").textContent = $("liveChanges").textContent;
-  $("heroChangesSub").textContent = fc && fc.total
-    ? `${Math.max(0, fc.total - fc.done)} ${t("still to come")}` : "";
+  $("heroChangesSub").textContent = fcLeft || (fc && fc.counted && !fcTotal ? t("so far") : "");
+  $("heroChanges").title = $("liveChanges").title;
   // what the sliced file says, once it has been read (early in the print)
   const sl = j.slice || {};
   $("heroLh").textContent = sl.layer_h ? dec(sl.layer_h, 2) + " mm" : "—";

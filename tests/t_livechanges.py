@@ -119,6 +119,83 @@ row = next(r for r in rows if r["job_id"] == "lc-1")
 assert row["slice"]["changes"] == 2 and "change_layers" not in row["slice"], row["slice"]
 print("the history shows the count, without the per-layer list")
 
-for job in ("lc-1", "lc-missing"):
+# --- no file on the drive: counted as they happen -----------------------------
+# A job sent from the cloud is not always written to the drive. Then the changes
+# are counted off what each nozzle holds (slot_now), and the total comes from
+# the last finished run of the same plate.
+NONE = app.FIL_NONE
+
+
+def cframe(job, layer, n1=None, n0=None, name="cnt-plate", total=9, tray=None):
+    noz = []
+    if n1 is not None:
+        noz.append({"id": 1, "slot_now": n1})
+    if n0 is not None:
+        noz.append({"id": 0, "slot_now": n0})
+    s = {"job": {"task_id": job, "state": "RUNNING", "layer": layer,
+                 "name": name, "total_layers": total},
+         "temps": {"nozzles": noz}, "ams": {"active_tray": tray}}
+    app._live_changes(s)
+    return s["job"].get("fil_changes")
+
+
+app.LIVE_SLICE_DELAY = 0.0
+store.upsert_print(job_id="cnt-1", name="cnt-plate", started_at=now - 900, ended_at=None,
+                   final_state="RUNNING", total_layers=9)
+reads.clear()
+app._slicer_apply = lambda row, conn=None: (reads.append(row["job_id"]), False)[1]
+# preparing: the first load is not a change, and nothing shows before layer 1
+assert cframe("cnt-1", 0, n1=NONE, n0=0x0100) is None
+assert cframe("cnt-1", 0, n1=2, n0=0x0100) is None
+settle()
+assert cframe("cnt-1", 1, n1=2) == {"done": 0, "total": None, "counted": True,
+                                     "total_from": None}
+# a change: unload (nothing held) and load another tray - one change, not two
+cframe("cnt-1", 3, n1=NONE); settle()
+assert cframe("cnt-1", 3, n1=0)["done"] == 1
+# the X2D's other "nothing" (0xFEFF, after an unload) is not a filament either
+cframe("cnt-1", 3, n1=0xFEFF)
+assert cframe("cnt-1", 3, n1=0)["done"] == 1
+# a partial frame without the nozzles leaves the count alone
+assert cframe("cnt-1", 3)["done"] == 1
+# a nozzle swap: each nozzle keeps what it holds - not a change
+assert cframe("cnt-1", 4, n1=0, n0=0x0100)["done"] == 1
+# the other nozzle changes, then back on the first one
+cframe("cnt-1", 5, n1=0, n0=0x0103)
+got = cframe("cnt-1", 6, n1=2, n0=0x0103)
+assert got["done"] == 3 and got["total"] is None, got
+assert store.get_print("cnt-1")["fil_changes"] == 3
+print("counted off the nozzles: unload + load is one change, a nozzle swap is none")
+
+# the app restarts mid-print: the count goes on from what was stored
+app._live_slice.update(job_id=None)
+assert cframe("cnt-1", 6, n1=2, n0=0x0103)["done"] == 3
+assert cframe("cnt-1", 7, n1=3, n0=0x0103)["done"] == 4
+print("after a restart the count goes on from the stored one")
+
+# the next run of the same plate takes its total from this one
+store.update_print_fields("cnt-1", ended_at=now - 100, final_state="FINISH")
+store.upsert_print(job_id="cnt-2", name="cnt-plate", started_at=now - 50, ended_at=None,
+                   final_state="RUNNING", total_layers=9)
+cframe("cnt-2", 0, n1=2)
+got = cframe("cnt-2", 1, n1=2)
+assert got == {"done": 0, "total": 4, "counted": True, "total_from": "history"}, got
+# ...but not a different plate under the same name
+store.upsert_print(job_id="cnt-3", name="cnt-plate", started_at=now - 40, ended_at=None,
+                   final_state="RUNNING", total_layers=12)
+cframe("cnt-3", 0, n1=2, total=12)
+assert cframe("cnt-3", 1, n1=2, total=12)["total"] is None
+print("the same plate's last run gives the total, another plate does not")
+
+# a single-nozzle printer: the AMS's active tray
+store.upsert_print(job_id="cnt-4", name="one-noz", started_at=now - 30, ended_at=None,
+                   final_state="RUNNING", total_layers=9)
+cframe("cnt-4", 0, name="one-noz", tray=1)
+cframe("cnt-4", 1, name="one-noz", tray=1)
+cframe("cnt-4", 2, name="one-noz", tray=None)          # partial frame
+assert cframe("cnt-4", 2, name="one-noz", tray=3)["done"] == 1
+print("one nozzle: counted off the AMS's active tray")
+
+for job in ("lc-1", "lc-missing", "cnt-1", "cnt-2", "cnt-3", "cnt-4"):
     store.delete_print(job)
 print("ok")

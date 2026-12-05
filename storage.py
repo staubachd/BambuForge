@@ -116,7 +116,7 @@ LATE_COLUMNS = {
                "est_min": "FLOAT",
                # everything else parsed out of the sliced file, as JSON, so a
                # field worth showing later needs no migration to reach the page
-               "slice_json": "TEXT"},
+               "slice_json": "TEXT", "fil_changes": "INTEGER"},  # changes counted live (app._count_changes)
     # `code` arrived with invoice import, one release after the table itself.
     # CREATE TABLE IF NOT EXISTS silently does nothing to an existing table, so
     # every column added later has to be listed here or the INSERT breaks.
@@ -166,7 +166,7 @@ PRINT_COLS = ["job_id", "name", "started_at", "ended_at", "final_state",
               "filament_detail", "filament_cost", "ams_bambu", "error_code",
               "design_id", "profile_id", "pgroup", "ams_slots", "layer_h",
               "layer_h_manual", "nozzle_mm", "slicer_profile", "est_min",
-              "slice_json"]
+              "slice_json", "fil_changes"]
 
 # Ceiling on one recent_prints() read. Not the page size the history uses (that
 # is the caller's `limit`) - it is what keeps a hand-written ?limit= from asking
@@ -193,7 +193,7 @@ PRINT_IMMUTABLE = {"job_id", "started_at", "label", "design_title",
                    "filament_cost", "ams_bambu", "error_code", "pgroup",
                    "ams_slots", "design_id", "profile_id", "layer_h",
                    "layer_h_manual", "nozzle_mm", "slicer_profile", "est_min",
-                   "slice_json"}
+                   "slice_json", "fil_changes"}
 
 # Identity of every filament ever seen in the AMS, so the Filament page can name
 # a spool long after it has been used up and removed. Usage figures are NOT here:
@@ -1063,6 +1063,32 @@ class Storage:
             return dict(r) if r else None
         cur.close(); conn.close()
         return dict(zip(PRINT_COLS, r)) if r else None
+
+    def plate_runs(self, name: str | None, total_layers, design_id: str | None = None,
+                   exclude_job: str = "") -> list[dict]:
+        """Finished runs of the same plate, newest first: same job name and the
+        same number of layers - and the same model, when both runs know one,
+        because a MakerWorld job is named after its print profile ("0.2mm
+        layer, 2 walls...") and that name is shared by any number of models.
+        What a running print with no sliced file takes its change total from."""
+        if not name or not total_layers:
+            return []
+        conn, cur = self._cursor()
+        cur.execute(
+            f"SELECT {','.join(PRINT_COLS)} FROM prints "
+            f"WHERE name={self.ph} AND total_layers={self.ph} AND job_id<>{self.ph} "
+            f"AND ended_at IS NOT NULL AND final_state={self.ph} "
+            f"ORDER BY started_at DESC LIMIT 20",
+            (name, int(total_layers), exclude_job, "FINISH"))
+        rows = cur.fetchall()
+        if self.backend == "sqlite":
+            rows = [dict(r) for r in rows]
+        else:
+            cur.close(); conn.close()
+            rows = [dict(zip(PRINT_COLS, r)) for r in rows]
+        return [r for r in rows
+                if not (design_id and r.get("design_id")
+                        and str(r["design_id"]) != str(design_id))]
 
     def purge(self, keep_days: float = 30.0) -> int:
         cutoff = time.time() - keep_days * 86400

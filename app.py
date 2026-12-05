@@ -1969,7 +1969,12 @@ _live_slice = {"job_id": None, "change_layers": None, "changes": None,
                "tries": 0, "next_at": 0.0, "busy": False, "done": None,
                # the whole slicer block of the running print, for the live cost
                # and the colour column (filaments, grams, layer runs)
-               "meta": None}
+               "meta": None,
+               # counted live, for when the file is not on the drive: what each
+               # nozzle (or the AMS) holds, how many changes were seen, and the
+               # total from an earlier finished run of the same plate
+               "seen": {}, "counted": 0, "dual": False, "started": False,
+               "hist_total": None, "hist_done": False}
 
 
 def _live_slice_read(job_id: str) -> None:
@@ -2011,14 +2016,24 @@ def _live_changes(state: dict) -> None:
     now = time.time()
     if _live_slice["job_id"] != tid:
         _live_slice.update(job_id=tid, change_layers=None, changes=None, tries=0,
-                           next_at=now + LIVE_SLICE_DELAY, done=None, meta=None)
+                           next_at=now + LIVE_SLICE_DELAY, done=None, meta=None,
+                           seen={}, counted=_stored_changes(tid), dual=False,
+                           started=False, hist_total=None, hist_done=False)
         _live_cost_cache.update(job_id=tid, material=None, last=None, last_done=False)
+    _count_changes(state, job, tid)
     if _live_slice["change_layers"] is None:
         if (SLICER_CFG.get("enabled") and not _live_slice["busy"]
                 and _live_slice["tries"] < LIVE_SLICE_TRIES and now >= _live_slice["next_at"]):
             _live_slice["busy"] = True
             threading.Thread(target=_live_slice_read, args=(tid,), daemon=True,
                              name="live-slice").start()
+        # No list from the file (yet, or ever: a job sent from the cloud is not
+        # always written to the drive). What was counted is still worth showing.
+        if _live_slice["started"] and _live_slice["seen"]:
+            total = _history_total(job, tid)
+            job["fil_changes"] = {"done": _live_slice["counted"], "total": total,
+                                  "counted": True,
+                                  "total_from": "history" if total is not None else None}
         return
     # a partial MQTT frame carries no layer; keep the last count rather than
     # flicker back to nothing
@@ -2027,6 +2042,92 @@ def _live_changes(state: dict) -> None:
         _live_slice["done"] = done
     if _live_slice["done"] is not None:
         job["fil_changes"] = {"done": _live_slice["done"], "total": _live_slice["changes"]}
+
+
+FIL_NONE = 0xFFFF       # a nozzle's slot_now when it holds nothing - but see below
+
+
+def _holds_nothing(v: int) -> bool:
+    """slot_now is AMS id << 8 | tray. A tray byte of 0xFF is no tray at all:
+    the X2D reports 0xFFFF, and 0xFEFF once it has unloaded at the end of a
+    print. Counting either as a filament would make every change two."""
+    return (int(v) & 0xFF) == 0xFF
+
+
+def _stored_changes(tid: str) -> int:
+    """The changes already counted for this job - an app restart mid-print
+    picks the count up where it was rather than starting again from nought."""
+    try:
+        row = store.get_print(tid) or {}
+        return int(row.get("fil_changes") or 0)
+    except Exception:
+        return 0
+
+
+def _count_changes(state: dict, job: dict, tid: str) -> None:
+    """Count the running print's filament changes as they happen.
+
+    A change is a nozzle going from holding one filament to holding another.
+    On a two-nozzle machine that is per nozzle (`slot_now`), because the AMS's
+    own tray_now also moves when the printer merely swaps nozzles; on one with
+    a single nozzle it is the AMS's active tray. An unload in between (nothing
+    loaded) is not a change on its own, and neither is anything before the
+    first layer: loading the first filament is not a change, the slicer does
+    not count it either. A frame that does not mention a nozzle leaves what it
+    held alone - the printer sends partial frames."""
+    loads = {}
+    for n in (state.get("temps") or {}).get("nozzles") or []:
+        v = n.get("slot_now")
+        if v is None:
+            continue
+        _live_slice["dual"] = True
+        if not _holds_nothing(v):
+            loads[f"n{n.get('id')}"] = v
+    if not _live_slice["dual"]:
+        tray = (state.get("ams") or {}).get("active_tray")
+        if tray is not None:
+            loads["ams"] = tray
+    layer = job.get("layer")
+    if layer is not None and int(layer) >= 1:
+        _live_slice["started"] = True
+    seen = _live_slice["seen"]
+    changed = False
+    for k, v in loads.items():
+        prev = seen.get(k)
+        if prev is not None and prev != v and _live_slice["started"]:
+            _live_slice["counted"] += 1
+            changed = True
+        seen[k] = v
+    if changed:
+        try:
+            store.update_print_fields(tid, fil_changes=_live_slice["counted"])
+        except Exception as e:
+            print(f"[changes] could not store the count for {tid}: {e}")
+
+
+def _history_total(job: dict, tid: str):
+    """How many changes the same plate made the last time it finished, when the
+    sliced file is not there to say: the slicer's count if that run had it,
+    else what was counted. Looked up once per job."""
+    if _live_slice["hist_done"]:
+        return _live_slice["hist_total"]
+    if not (job.get("name") and job.get("total_layers")):
+        return None                  # a partial frame: ask again on a full one
+    total = None
+    try:
+        for row in store.plate_runs(job.get("name"), job.get("total_layers"),
+                                    job.get("design_id"), exclude_job=tid):
+            sl = _slice_block(row) or {}
+            if sl.get("changes") is not None:
+                total = int(sl["changes"])
+            elif row.get("fil_changes") is not None:
+                total = int(row["fil_changes"])
+            if total is not None:
+                break
+    except Exception as e:
+        print(f"[changes] earlier runs of {job.get('name')!r}: {e}")
+    _live_slice.update(hist_total=total, hist_done=True)
+    return total
 
 
 # --- what the running print costs, while it runs -------------------------------
