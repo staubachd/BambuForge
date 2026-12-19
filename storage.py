@@ -90,9 +90,16 @@ TELEMETRY_COLS = [
     "power_w", "energy_today_wh",
 ]
 
+# Which printer a print or a telemetry sample belongs to. Everything recorded
+# before a second printer existed was the first one's, and a backup taken back
+# then restores without the column at all - so a NULL is read as this id rather
+# than as "unknown". Every filter below goes through COALESCE for that reason.
+DEFAULT_PRINTER = "p1"
+
 # columns added after the first release - migrated onto existing tables
 LATE_COLUMNS = {
-    "telemetry": {"power_w": "FLOAT", "energy_today_wh": "FLOAT"},
+    "telemetry": {"power_w": "FLOAT", "energy_today_wh": "FLOAT",
+                  "printer_id": "VARCHAR(16)"},
     "prints": {"energy_wh": "FLOAT", "cost": "FLOAT", "peak_w": "FLOAT",
                "label": "VARCHAR(255)", "design_title": "VARCHAR(255)",
                "filament_g": "FLOAT", "filament_g_manual": "FLOAT",
@@ -116,7 +123,9 @@ LATE_COLUMNS = {
                "est_min": "FLOAT",
                # everything else parsed out of the sliced file, as JSON, so a
                # field worth showing later needs no migration to reach the page
-               "slice_json": "TEXT", "fil_changes": "INTEGER"},  # changes counted live (app._count_changes)
+               "slice_json": "TEXT", "fil_changes": "INTEGER",  # changes counted live (app._count_changes)
+               # which printer made it - see DEFAULT_PRINTER
+               "printer_id": "VARCHAR(16)"},
     # `code` arrived with invoice import, one release after the table itself.
     # CREATE TABLE IF NOT EXISTS silently does nothing to an existing table, so
     # every column added later has to be listed here or the INSERT breaks.
@@ -158,6 +167,10 @@ LATE_BACKFILL = {
     "prints.layer_h_manual": (
         "UPDATE prints SET layer_h_manual = layer_h, layer_h = NULL "
         "WHERE layer_h IS NOT NULL"),
+    # Until there was a second printer, every print and every sample was the
+    # first one's. Said once, in the data, rather than inferred on every read.
+    "prints.printer_id": f"UPDATE prints SET printer_id = '{DEFAULT_PRINTER}'",
+    "telemetry.printer_id": f"UPDATE telemetry SET printer_id = '{DEFAULT_PRINTER}'",
 }
 
 PRINT_COLS = ["job_id", "name", "started_at", "ended_at", "final_state",
@@ -166,7 +179,7 @@ PRINT_COLS = ["job_id", "name", "started_at", "ended_at", "final_state",
               "filament_detail", "filament_cost", "ams_bambu", "error_code",
               "design_id", "profile_id", "pgroup", "ams_slots", "layer_h",
               "layer_h_manual", "nozzle_mm", "slicer_profile", "est_min",
-              "slice_json", "fil_changes"]
+              "slice_json", "fil_changes", "printer_id"]
 
 # Ceiling on one recent_prints() read. Not the page size the history uses (that
 # is the caller's `limit`) - it is what keeps a hand-written ?limit= from asking
@@ -188,12 +201,13 @@ PRINT_PAGE_MAX = 2000
 #                       blanket upsert would first inherit the previous print's
 #                       link and then null out a correct one. Written only when
 #                       something actually has a value for it.
+#   printer_id        - set when the row is created; a print does not move
 PRINT_IMMUTABLE = {"job_id", "started_at", "label", "design_title",
                    "filament_g", "filament_g_manual", "filament_detail",
                    "filament_cost", "ams_bambu", "error_code", "pgroup",
                    "ams_slots", "design_id", "profile_id", "layer_h",
                    "layer_h_manual", "nozzle_mm", "slicer_profile", "est_min",
-                   "slice_json", "fil_changes"}
+                   "slice_json", "fil_changes", "printer_id"}
 
 # Identity of every filament ever seen in the AMS, so the Filament page can name
 # a spool long after it has been used up and removed. Usage figures are NOT here:
@@ -313,6 +327,11 @@ class Storage:
         # called with the table name after any write, so a caller can drop a
         # cache without every write path having to remember to say so
         self.on_write = None
+        # telemetry write queue - see record()
+        self.flush_sec = float(cfg.get("flush_interval_sec", 300))
+        self._pending: list[list] = []
+        self._pending_lock = threading.Lock()
+        self._flush_lock = threading.Lock()
         self._init_schema()
 
     # sqlite reuses one connection; mariadb opens per-call (thread-safe, cheap on LAN)
@@ -433,32 +452,88 @@ class Storage:
             "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s", (table,))
         return {r[0] for r in cur.fetchall()}
 
-    def record(self, state: dict) -> None:
-        row = _row_from_state(state)
-        cols = ["ts"] + TELEMETRY_COLS
-        vals = [time.time()] + [row[c] for c in TELEMETRY_COLS]
-        placeholders = ",".join([self.ph] * len(cols))
-        sql = f"INSERT INTO telemetry ({','.join(cols)}) VALUES ({placeholders})"
-        conn, cur = self._cursor()
-        cur.execute(sql, vals)
-        if self.backend == "sqlite":
-            conn.commit()
-        else:
-            cur.close(); conn.close()
+    def _printer_filter(self, printer_id: str | None) -> tuple[str, list]:
+        """(' AND ...', params) restricting a query to one printer, or nothing.
+        A NULL printer_id is the first printer's - see DEFAULT_PRINTER."""
+        if not printer_id:
+            return "", []
+        return (f" AND COALESCE(printer_id, '{DEFAULT_PRINTER}') = {self.ph}",
+                [str(printer_id)])
 
-    def history(self, hours: float = 6.0, max_points: int = 720) -> list[dict]:
+    # Samples are held in memory and written together. On the NAS every commit
+    # is an fsync of MariaDB's redo log, and on btrfs each of those rewrites a
+    # chain of 16 KB metadata blocks: one sample every 20 s per printer was
+    # ~60-120 block writes each, the disks ticking every few seconds for as long
+    # as anything printed. One multi-row INSERT every few minutes costs the
+    # same as one of those samples. The price is that a crash (not a stop - a
+    # stop flushes) loses at most flush_interval_sec of the chart.
+    _PENDING_MAX = 5000      # a database that stays down must not eat the RAM
+
+    def record(self, state: dict, printer_id: str = DEFAULT_PRINTER,
+               flush: bool = False) -> None:
+        """Queue one sample; write the queue when it is old enough, or now
+        with flush=True (a state change, so a transition is on disk at once)."""
+        row = _row_from_state(state)
+        vals = [time.time()] + [row[c] for c in TELEMETRY_COLS] + [printer_id]
+        with self._pending_lock:
+            self._pending.append(vals)
+            due = flush or (vals[0] - self._pending[0][0]) >= self.flush_sec
+        if due:
+            self.flush_telemetry()
+
+    def pending_samples(self) -> int:
+        with self._pending_lock:
+            return len(self._pending)
+
+    def flush_telemetry(self) -> int:
+        """Write every queued sample in one statement. On failure the samples
+        go back to the front of the queue, so the next flush retries them."""
+        with self._flush_lock:
+            with self._pending_lock:
+                rows, self._pending = self._pending, []
+            if not rows:
+                return 0
+            cols = ["ts"] + TELEMETRY_COLS + ["printer_id"]
+            placeholders = ",".join([self.ph] * len(cols))
+            sql = f"INSERT INTO telemetry ({','.join(cols)}) VALUES ({placeholders})"
+            try:
+                conn, cur = self._cursor()
+                cur.executemany(sql, rows)
+                if self.backend == "sqlite":
+                    conn.commit()
+                else:
+                    cur.close(); conn.close()
+            except Exception:
+                with self._pending_lock:
+                    self._pending[:0] = rows
+                    del self._pending[:-self._PENDING_MAX]
+                raise
+            if self.on_write:
+                self.on_write("telemetry")
+            return len(rows)
+
+    def history(self, hours: float = 6.0, max_points: int = 720,
+                printer_id: str | None = None) -> list[dict]:
         since = time.time() - hours * 3600
+        where, params = self._printer_filter(printer_id)
         conn, cur = self._cursor()
         cur.execute(
             f"SELECT ts,{','.join(TELEMETRY_COLS)} FROM telemetry "
-            f"WHERE ts >= {self.ph} ORDER BY ts ASC", (since,))
+            f"WHERE ts >= {self.ph}{where} ORDER BY ts ASC", [since] + params)
         rows = cur.fetchall()
+        cols = ["ts"] + TELEMETRY_COLS
         if self.backend == "sqlite":
             out = [dict(r) for r in rows]
         else:
             cur.close(); conn.close()
-            cols = ["ts"] + TELEMETRY_COLS
             out = [dict(zip(cols, r)) for r in rows]
+        # the samples not yet written are part of the chart all the same
+        with self._pending_lock:
+            pending = list(self._pending)
+        for v in pending:
+            pid = v[-1] or DEFAULT_PRINTER
+            if v[0] >= since and (not printer_id or pid == str(printer_id)):
+                out.append(dict(zip(cols, v[:-1])))
         # thin to max_points so the chart stays light over long ranges
         if len(out) > max_points:
             step = len(out) / max_points
@@ -575,24 +650,27 @@ class Storage:
             cur.close(); conn.close()
         return n > 0
 
-    def count_prints(self) -> int:
+    def count_prints(self, printer_id: str | None = None) -> int:
         """How many prints exist in total - what a paged listing needs to know
         whether there is an older page behind the one it just read."""
+        where, params = self._printer_filter(printer_id)
         conn, cur = self._cursor()
-        cur.execute("SELECT COUNT(*) FROM prints")
+        cur.execute("SELECT COUNT(*) FROM prints WHERE 1=1" + where, params)
         row = cur.fetchone()
         if self.backend != "sqlite":
             cur.close(); conn.close()
         return int(row[0] or 0) if row else 0
 
-    def recent_prints(self, limit: int = 60, offset: int = 0) -> list[dict]:
+    def recent_prints(self, limit: int = 60, offset: int = 0,
+                      printer_id: str | None = None) -> list[dict]:
         # cast + clamp: never interpolate raw input. The ceiling is a guard, not
         # a page size - the listing pages through it with `offset`.
         limit = max(1, min(int(limit), PRINT_PAGE_MAX))
         offset = max(0, int(offset))
+        where, params = self._printer_filter(printer_id)
         conn, cur = self._cursor()
-        cur.execute(f"SELECT {','.join(PRINT_COLS)} FROM prints "
-                    f"ORDER BY started_at DESC LIMIT {limit} OFFSET {offset}")
+        cur.execute(f"SELECT {','.join(PRINT_COLS)} FROM prints WHERE 1=1{where} "
+                    f"ORDER BY started_at DESC LIMIT {limit} OFFSET {offset}", params)
         rows = cur.fetchall()
         if self.backend == "sqlite":
             out = [dict(r) for r in rows]
@@ -601,11 +679,13 @@ class Storage:
             out = [dict(zip(PRINT_COLS, r)) for r in rows]
         return out
 
-    def all_prints(self) -> list[dict]:
+    def all_prints(self, printer_id: str | None = None) -> list[dict]:
         """Every print row, newest-first - for the stats/maintenance aggregations
         that need the full history rather than a recent window."""
+        where, params = self._printer_filter(printer_id)
         conn, cur = self._cursor()
-        cur.execute(f"SELECT {','.join(PRINT_COLS)} FROM prints ORDER BY started_at DESC")
+        cur.execute(f"SELECT {','.join(PRINT_COLS)} FROM prints WHERE 1=1{where} "
+                    f"ORDER BY started_at DESC", params)
         rows = cur.fetchall()
         if self.backend == "sqlite":
             out = [dict(r) for r in rows]

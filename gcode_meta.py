@@ -127,12 +127,17 @@ class ImplicitFTP_TLS(ftplib.FTP_TLS):
         return conn, size
 
 
-def connect(ip: str, access_code: str, timeout: float = 20.0) -> ImplicitFTP_TLS:
+def connect(ip: str, access_code: str, timeout: float = 20.0,
+            tls12: bool = False) -> ImplicitFTP_TLS:
+    """`tls12` caps the handshake at TLS 1.2, for firmware that never answers a
+    TLS 1.3 hello (printers.TLS12_ONLY)."""
     if not ip or not access_code:
         raise SlicerError("no printer address or access code")
     ctx = ssl.create_default_context()
     ctx.check_hostname = False          # the printer's certificate is self-signed
     ctx.verify_mode = ssl.CERT_NONE
+    if tls12:
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
     ftp = ImplicitFTP_TLS(context=ctx)
     ftp.encoding = "utf-8"              # names really are UTF-8; do not "fix" them
     try:
@@ -819,7 +824,8 @@ def pick_file(files: list[dict], subtask: str | None,
 
 def fetch(ip: str, access_code: str, subtask: str | None = None,
           plate: int | None = None, timeout: float = 20.0,
-          conn: "Conn | None" = None, design: str | None = None) -> dict:
+          conn: "Conn | None" = None, design: str | None = None,
+          tls12: bool = False) -> dict:
     """Everything the slicer knows about one print. Raises SlicerError.
 
     Pass `conn` to read several prints over one session. Without it, one is
@@ -832,7 +838,7 @@ def fetch(ip: str, access_code: str, subtask: str | None = None,
     """
     own = conn is None
     if own:
-        conn = Conn(dial=lambda: connect(ip, access_code, timeout))
+        conn = Conn(dial=lambda: connect(ip, access_code, timeout, tls12=tls12))
     try:
         files = sliced_files(conn.ftp)
         chosen = pick_file(files, subtask, design)

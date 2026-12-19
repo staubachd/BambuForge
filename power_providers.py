@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import ssl
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 
 class PowerProvider:
@@ -37,11 +37,15 @@ class PowerProvider:
 
     name = "?"
 
-    def __init__(self, cfg, report, active, log=print, state_io=None):
+    def __init__(self, cfg, report, active, log=print, state_io=None, pace=None):
         self.cfg = cfg
         self.report = report
         self.active = active
         self.log = log
+        # seconds until the next reading is wanted, or None for "not now" - so a
+        # polled plug can slow down while nothing prints (app._plug_pace). A
+        # pushed meter has nothing to pace and ignores it.
+        self.pace = pace
         # (load, save) for anything the provider must remember across restarts
         self.load_state, self.save_state = state_io or (lambda: {}, lambda d: None)
 
@@ -63,6 +67,82 @@ class TapoProvider(PowerProvider):
 
     name = "tapo"
 
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        # None until tried; False once a plug has refused the meter reading, so
+        # it is not asked again on every poll
+        self.meter = None
+        # the plug's own monthly totals are read rarely: they change slowly and
+        # only feed the standby figures
+        self.months_at = 0.0
+
+    MONTHS_EVERY = 6 * 3600
+
+    def interval(self):
+        """Seconds between readings now, or None for none at all."""
+        if self.pace is not None:
+            return self.pace()
+        return max(5.0, float(self.cfg.get("poll_sec", 20) or 20))
+
+    async def read_months(self, dev) -> dict:
+        """{'YYYY-MM': Wh} as the plug itself counted it, for this year and the
+        last - what the plug drew in each month whether or not anything was
+        printing, and whether or not this app was asking. The standby figures
+        are that minus what the prints drew."""
+        try:
+            from tapo.requests import EnergyDataInterval
+            monthly = EnergyDataInterval.Monthly
+        except ImportError:
+            monthly = "Monthly"
+        out = {}
+        this_year = date.today().year
+        for year in (this_year - 1, this_year):
+            res = await dev.get_energy_data(monthly, date(year, 1, 1))
+            for e in res.entries or []:
+                if e.energy is None or e.start_date_time is None:
+                    continue
+                # the start of a local month, in UTC - a few hours either side of
+                # midnight; noon of that day is safely inside the month
+                start = e.start_date_time + timedelta(hours=12)
+                out[start.strftime("%Y-%m")] = int(e.energy)
+        return out
+
+    async def read(self, dev) -> dict:
+        """One reading of a plug, as the fields report() takes.
+
+        Voltage and current come from get_energy_meter_data, which tapo has
+        had since 0.12.2 (Python 3.11 and up). On an older tapo, or a plug
+        whose firmware does not answer it, the reading is what it always was:
+        watts, today and this month. A failed meter request never costs the
+        rest of the reading.
+        """
+        eu = await dev.get_energy_usage()
+        out = {"today_wh": eu.today_energy, "month_wh": eu.month_energy,
+               # minutes the plug's relay was on this month: the hours the printer
+               # was actually powered, which an average standby draw is taken over
+               "month_runtime_min": getattr(eu, "month_runtime", None)}
+        em = None
+        if self.meter is not False and hasattr(dev, "get_energy_meter_data"):
+            try:
+                em = await dev.get_energy_meter_data()
+                if self.meter is None:
+                    self.log("[power] the plug reports voltage and current")
+                self.meter = True
+            except Exception as e:
+                if self.meter is None:
+                    self.log(f"[power] no voltage/current from this plug: {str(e)[:120]}")
+                self.meter = False
+        if em is not None:
+            # milliwatts: finer than the whole watts get_current_power gives,
+            # which matters for a printer idling at 8 W
+            out.update(watts=round(em.power_mw / 1000.0, 2),
+                       volts=round(em.voltage_mv / 1000.0, 1),
+                       amps=round(em.current_ma / 1000.0, 3))
+        else:
+            cp = await dev.get_current_power()
+            out.update(watts=cp.current_power, volts=None, amps=None)
+        return out
+
     def missing(self):
         return [n for n, k in (("Plug IP", "host"), ("Tapo account", "email"),
                                ("Tapo password", "password"))
@@ -79,7 +159,6 @@ class TapoProvider(PowerProvider):
 
         host = self.cfg.get("host")
         model = self.cfg.get("model", "p110")
-        poll = float(self.cfg.get("poll_sec", 20))
 
         async def loop():
             client = ApiClient(self.cfg.get("email"), self.cfg.get("password"))
@@ -88,17 +167,29 @@ class TapoProvider(PowerProvider):
             # not write a line every 20s, which would wake the NAS disks and
             # defeat the hibernation the whole app is built around.
             last_err, started = None, False
+            last_read = 0.0
             while True:
                 if not self.active():
                     await asyncio.sleep(5)
                     continue
+                # Woken every 2 s to ask whether a reading is due, rather than
+                # sleeping the interval out: a print starting while the plug is
+                # on its slow idle pace has to be measured from its first minute.
+                due = self.interval()
+                if due is None or time.time() - last_read < due:
+                    await asyncio.sleep(2)
+                    continue
+                last_read = time.time()
                 try:
                     if dev is None:
                         dev = await getattr(client, model)(host)
-                    cp = await dev.get_current_power()
-                    eu = await dev.get_energy_usage()
-                    self.report(watts=cp.current_power, today_wh=eu.today_energy,
-                                month_wh=eu.month_energy, ts=time.time(), error=None)
+                    self.report(**await self.read(dev), ts=time.time(), error=None)
+                    if time.time() - self.months_at >= self.MONTHS_EVERY:
+                        self.months_at = time.time()
+                        try:
+                            self.report(months=await self.read_months(dev))
+                        except Exception as e:
+                            self.log(f"[power] no monthly totals from the plug: {str(e)[:120]}")
                     if not started:
                         self.log(f"[power] connected to {model} at {host}")
                         started = True
@@ -112,7 +203,6 @@ class TapoProvider(PowerProvider):
                     if msg != last_err:   # log the fault once, not every retry
                         self.log(f"[power] error: {e}")
                         last_err = msg
-                await asyncio.sleep(poll)
 
         asyncio.run(loop())
 

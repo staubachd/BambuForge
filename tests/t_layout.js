@@ -91,9 +91,20 @@ for (const key of views) {
   if (!new RegExp(`id="${id}"`).test(body))
     throw new Error(`NAV lists ${key} but there is no #${id} in the markup`);
 }
+// a view may stay out of NAV only by being declared so, and only if something
+// routes to it - otherwise it is a page nobody can open
+const offNav = new Set([...(html.match(/const VIEWS_OFF_NAV = new Set\(\[([^\]]*)\]/) || ["", ""])[1]
+  .matchAll(/"([\w/]+)"/g)].map(m => m[1]));
+for (const key of offNav) {
+  const [sec, view] = key.split("/");
+  if (!html.includes(`go("${sec}", "${view}"`))
+    throw new Error(`nothing navigates to the off-NAV view ${key}`);
+  if (views.includes(key)) throw new Error(`${key} is in NAV and declared off-NAV`);
+}
 for (const m of body.matchAll(/id="v-([\w-]+)"/g)) {
   const [sec, ...rest] = m[1].split("-");
-  if (!views.includes(`${sec}/${rest.join("-")}`))
+  const key = `${sec}/${rest.join("-")}`;
+  if (!views.includes(key) && !offNav.has(key))
     throw new Error(`#v-${m[1]} exists but NAV does not list it`);
 }
 console.log(`${Object.keys(NAV).length} sections, ${views.length} views, markup and NAV agree`);

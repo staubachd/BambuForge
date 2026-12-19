@@ -88,4 +88,22 @@ sugg = app._filament_stats()["suggestions"]
 print("identities:", sorted(k for k in keys if PINK in k), "suggestions:", sugg)
 assert f"GFA00|{PINK}" not in keys, "the pink spool was split into a second identity"
 assert not [s for s in sugg if PINK in s["from"]], sugg
+
+# 7. a task already folded in is not written again. Each poll re-reads the
+# last 20 tasks of every printer; rewriting them unchanged was ~26 UPDATEs per
+# poll on the NAS, and an "enriched 26 print(s)" log line every ten minutes.
+task = {"id": "multi", "status": 2, "weight": 20.0,
+        "amsDetailMapping": [{"slotId": 0, "filamentId": "GFA00", "filamentType": "PLA",
+                              "targetColor": "#" + PINK + "FF", "weight": 10.0},
+                             {"slotId": 0, "filamentId": "GFA01", "filamentType": "PLA",
+                              "targetColor": "#" + WHITE + "FF", "weight": 10.0}]}
+real_update = app.store.update_print_fields
+calls = []
+app.store.update_print_fields = lambda *a, **k: calls.append(a) or real_update(*a, **k)
+try:
+    again = app._apply_cloud_task(task)
+finally:
+    app.store.update_print_fields = real_update
+print("same task a second time   :", "written" if again else "skipped", len(calls), "write(s)")
+assert not again and not calls, "an unchanged cloud task was written again"
 print("ok")

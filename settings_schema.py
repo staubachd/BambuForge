@@ -18,12 +18,23 @@ bootstrap.py.
 # kinds: bool | int | float | text | secret | select | money | matrix | pairs
 SCHEMA = [
     # ---- printer -----------------------------------------------------------
+    # Everything in the Printer and Power groups exists once per printer: the
+    # first printer reads these flat paths, every further one the same paths
+    # under printer.<id>. - see PRINTER_GROUPS below.
+    # empty is a real answer: the page then shows the model
+    dict(path="name", default="", label="Name", kind="text", group="Printer", live=True,
+         maxlen=40,
+         help="What this printer is called on the page. Empty shows the model."),
     dict(path="ip", label="Printer IP", kind="text", group="Printer", live=False,
          help="LAN address of the printer. Reconnects on restart."),
     dict(path="serial", label="Serial", kind="text", group="Printer", live=False),
     dict(path="access_code", label="LAN access code", kind="secret", group="Printer",
          live=False, help="From the printer's screen: Settings > Network."),
     dict(path="model", default='X2D', label="Model", kind="text", group="Printer", live=False),
+    dict(path="live_view", default=True, label="Show its camera", kind="bool",
+         group="Printer", live=False,
+         help="Relay this printer's camera through go2rtc when the camera is enabled. "
+              "Needs LAN mode live view switched on at the printer."),
 
     # ---- cost --------------------------------------------------------------
     dict(path="cost.currency", default="€", label="Currency", kind="text", group="Cost", live=True,
@@ -99,12 +110,27 @@ SCHEMA = [
     dict(path="power.model", default="p110", label="Plug model", kind="select", group="Power",
          live=False, options=["p110", "p110m", "p115"],
          show_if=("power.provider", "tapo")),
-    dict(path="power.email", label="Tapo account", kind="text", group="Power", live=False,
-         show_if=("power.provider", "tapo")),
-    dict(path="power.password", label="Tapo password", kind="secret", group="Power",
-         live=False, show_if=("power.provider", "tapo")),
+    # One Tapo account for every plug, whichever printer it is on - nobody runs
+    # two plugs off two accounts. So these are the workshop's, not a printer's
+    # (ACCOUNT_GROUP), and keep the flat keys the first plug always had.
+    dict(path="power.email", label="Tapo account", kind="text", group="Plug account",
+         live=False, help="The account the Tapo app is signed in with. One for every plug."),
+    dict(path="power.password", label="Tapo password", kind="secret", group="Plug account",
+         live=False),
     dict(path="power.poll_sec", default=20, label="Poll every (s)", kind="int", group="Power",
          live=True, min=5, max=3600, show_if=("power.provider", "tapo")),
+    # Nothing needs the plug's reading while nothing prints and nobody looks:
+    # a print's energy is integrated from readings taken while it runs, and
+    # the standby figures come from the plug's own monthly counter.
+    dict(path="power.idle_poll", default="300", label="Poll when idle", kind="select",
+         group="Power", live=True, options=["always", "60", "300", "900", "viewing"],
+         option_labels={"always": "as often as while printing", "60": "every minute",
+                        "300": "every 5 minutes", "900": "every 15 minutes",
+                        "viewing": "only while the page is open"},
+         show_if=("power.provider", "tapo"),
+         help="While a print runs, for 10 minutes after it and while the page is "
+              "open the plug is read as often as set above. A print starting is "
+              "noticed at once either way."),
 
     # MQTT: a Zigbee plug has no address of its own, so the reading is read from
     # whatever bridge it is paired to rather than from the plug.
@@ -185,6 +211,69 @@ BY_PATH = {s["path"]: s for s in SCHEMA}
 SECRETS = {s["path"] for s in SCHEMA if s["kind"] == "secret"}
 GROUPS = list(dict.fromkeys(s["group"] for s in SCHEMA))
 
+# ---- more than one printer ---------------------------------------------------
+# The printer and its plug are per machine; everything else (prices, cloud
+# account, recording) is per workshop. The first printer was here before there
+# could be a second, so it keeps the flat keys its install already has - the
+# same choice the Tapo meter made for power.* - and printer two onwards keeps
+# the identical settings under printer.<id>. No data moves, and a database
+# that has only ever known one printer reads exactly as it did.
+PRIMARY = "p1"
+PRINTER_GROUPS = ("Printer", "Power")
+# the plugs' shared login: shown with the plugs on the overview, not as a tab
+ACCOUNT_GROUP = "Plug account"
+PRINTER_SPECS = [s for s in SCHEMA if s["group"] in PRINTER_GROUPS]
+_PRINTER_RELATIVE = {s["path"] for s in PRINTER_SPECS}
+_ID_OK = set("abcdefghijklmnopqrstuvwxyz0123456789")
+
+
+def valid_printer_id(pid) -> bool:
+    return (isinstance(pid, str) and 1 <= len(pid) <= 12
+            and set(pid) <= _ID_OK)
+
+
+def printer_prefix(pid: str) -> str:
+    """Where a printer's settings live: '' for the first, 'printer.<id>.' else."""
+    return "" if pid == PRIMARY else f"printer.{pid}."
+
+
+def split_printer_path(path: str):
+    """'printer.p2.power.host' -> ('p2', 'power.host'); a flat path that is per
+    printer -> ('p1', path); anything else -> (None, path)."""
+    if path.startswith("printer."):
+        _, pid, rest = (path.split(".", 2) + ["", ""])[:3]
+        if valid_printer_id(pid) and pid != PRIMARY and rest in _PRINTER_RELATIVE:
+            return pid, rest
+        return None, path
+    if path in _PRINTER_RELATIVE:
+        return PRIMARY, path
+    return None, path
+
+
+def printer_spec(spec: dict, pid: str) -> dict:
+    """One printer's copy of a per-printer setting, paths and show_if rewritten."""
+    pre = printer_prefix(pid)
+    out = dict(spec, path=pre + spec["path"])
+    if spec.get("show_if"):
+        out["show_if"] = (pre + spec["show_if"][0], spec["show_if"][1])
+    return out
+
+
+def spec_for(path: str):
+    """The schema entry for any editable path, a further printer's included."""
+    spec = BY_PATH.get(path)
+    if spec is not None:
+        return spec
+    pid, rest = split_printer_path(path)
+    if pid and pid != PRIMARY:
+        return printer_spec(BY_PATH[rest], pid)
+    return None
+
+
+def is_secret(path: str) -> bool:
+    spec = spec_for(path)
+    return bool(spec) and spec["kind"] == "secret"
+
 
 class Invalid(ValueError):
     pass
@@ -192,7 +281,7 @@ class Invalid(ValueError):
 
 def coerce(path: str, value):
     """Validate one incoming value and return it in the form it is stored in."""
-    spec = BY_PATH.get(path)
+    spec = spec_for(path)
     if spec is None:
         raise Invalid(f"{path} is not an editable setting")
     kind = spec["kind"]

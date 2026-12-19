@@ -165,9 +165,12 @@ print("each meter says which of ITS settings are missing")
 # --- every provider's fields are in the schema and hide with the switch -----
 for name in pp.PROVIDERS:
     if name == "tapo":
+        # the account is the workshop's, shared by every plug (ACCOUNT_GROUP),
+        # not one printer's meter setting
         paths = [p for p in settings_schema.BY_PATH if p.startswith("power.")
                  and not p.startswith("power.mqtt") and p not in ("power.enabled",
-                                                                  "power.provider")]
+                                                                  "power.provider")
+                 and settings_schema.BY_PATH[p]["group"] != settings_schema.ACCOUNT_GROUP]
     else:
         paths = [p for p in settings_schema.BY_PATH if p.startswith(f"power.{name}.")]
     assert paths, f"{name} has no settings at all"
@@ -177,4 +180,73 @@ for name in pp.PROVIDERS:
             f"{p} belongs to {name} but is shown when the meter is "
             f"{cond[1] if cond else 'anything'}")
 print("each meter's settings are hidden unless that meter is chosen")
+# --- a Tapo reading: voltage and current when the plug and library give them ---
+import asyncio
+from types import SimpleNamespace as NS
+
+
+class OldTapo:
+    """tapo before 0.12.2: no energy meter data at all"""
+    async def get_energy_usage(self): return NS(today_energy=120, month_energy=3400)
+    async def get_current_power(self): return NS(current_power=9)
+
+
+class NewTapo(OldTapo):
+    async def get_energy_meter_data(self):
+        return NS(power_mw=8450, voltage_mv=231400, current_ma=61, energy_mwh=0, energy_wh=0)
+
+
+class Refuses(OldTapo):
+    asked = 0
+    async def get_energy_meter_data(self):
+        Refuses.asked += 1
+        raise RuntimeError("device error -1012")
+
+
+def reading(dev):
+    t = pp.TapoProvider(cfg={}, report=lambda **k: None, active=lambda: True, log=lambda *a: None)
+    return t, asyncio.run(t.read(dev))
+
+
+_, r = reading(OldTapo())
+assert r == {"today_wh": 120, "month_wh": 3400, "month_runtime_min": None,
+             "watts": 9, "volts": None, "amps": None}, r
+_, r = reading(NewTapo())
+assert (r["watts"], r["volts"], r["amps"]) == (8.45, 231.4, 0.061), r
+assert r["today_wh"] == 120 and r["month_wh"] == 3400, r
+t, r = reading(Refuses())
+assert r["watts"] == 9 and r["volts"] is None, "a refused meter reading cost the watts"
+asyncio.run(t.read(Refuses()))
+assert Refuses.asked == 1, "a plug that refused the meter reading is asked again on every poll"
+print("a plug reports volts and amps when it can, and watts either way")
+
+# --- the plug's own monthly totals ---------------------------------------------
+from datetime import datetime, timezone, date
+
+
+class Months(OldTapo):
+    async def get_energy_data(self, interval, start):
+        y = start.year
+        # what tapo hands back: the start of each LOCAL month, in UTC - here
+        # Berlin, so the evening of the last day of the month before
+        return NS(entries=[
+            NS(start_date_time=datetime(y - 1, 12, 31, 23, 0, tzinfo=timezone.utc), energy=1000 + y),
+            NS(start_date_time=datetime(y, 1, 31, 23, 0, tzinfo=timezone.utc), energy=2000 + y),
+            NS(start_date_time=datetime(y, 2, 28, 23, 0, tzinfo=timezone.utc), energy=None)])
+
+
+t, _ = reading(OldTapo())
+m = asyncio.run(t.read_months(Months()))
+yr = date.today().year
+assert m[f"{yr}-01"] == 1000 + yr and m[f"{yr}-02"] == 2000 + yr, m
+assert f"{yr}-03" not in m, "a month with no figure was stored as one"
+assert f"{yr - 1}-01" in m, "last year's months were not read"
+print("the plug's monthly totals land in the month they are for")
+
+# --- the pace: slow when idle, at once when it matters --------------------------
+t = pp.TapoProvider(cfg={"poll_sec": 20}, report=lambda **k: None, active=lambda: True)
+assert t.interval() == 20.0
+t = pp.TapoProvider(cfg={}, report=lambda **k: None, active=lambda: True, pace=lambda: None)
+assert t.interval() is None
+print("a plug's pace comes from the app when it gives one")
 print("ok")

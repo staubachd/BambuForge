@@ -287,15 +287,39 @@ def retire_legacy() -> str | None:
     return dest
 
 
-def restart() -> None:
+def _close_on_exec() -> None:
+    """Let exec close everything but stdin, stdout and stderr.
+
+    Werkzeug marks its listening socket inheritable on purpose (its reloader
+    hands it to the child) and says where in WERKZEUG_SERVER_FD. Across our exec
+    that socket would survive, still holding the port, and the new process would
+    die on "Address already in use" - with nobody left to answer. The log goes
+    through 1 and 2, which have to stay.
+    """
+    os.environ.pop("WERKZEUG_SERVER_FD", None)
+    try:
+        fds = [int(x) for x in os.listdir("/proc/self/fd")]
+    except (OSError, ValueError):
+        fds = range(3, 1024)
+    for fd in fds:
+        if fd > 2:
+            try:
+                os.set_inheritable(fd, False)
+            except OSError:
+                pass        # already closed, or the listdir's own handle
+
+
+def restart(why: str = "[setup] restarting with the new configuration") -> None:
     """Re-exec the app so it starts normally, now that it is configured.
 
     The alternative is hot-starting the MQTT, cloud and power threads from
     inside a request handler, against a Storage that did not exist when the
     process began. A clean restart of a process that takes two seconds to boot
-    is the honest version of that.
+    is the honest version of that. The Settings page's restart button comes
+    through here too: exec keeps the PID, so start.sh's pidfile stays true.
     """
-    print("[setup] restarting with the new configuration", flush=True)
+    print(why, flush=True)
     sys.stdout.flush()
+    _close_on_exec()
     os.execv(sys.executable, [sys.executable, os.path.abspath(sys.argv[0])]
              + [a for a in sys.argv[1:] if a != "--setup"])

@@ -74,6 +74,24 @@ def defaults() -> dict:
     return out
 
 
+def printer_defaults(pids) -> dict:
+    """Defaults for printers two onwards, which live under printer.<id>.
+
+    The first printer's are in defaults() already, on the flat paths. A
+    further printer only exists once it is in the stored `printers` list, so
+    its defaults can only be laid down once that list has been read.
+    """
+    out: dict = {}
+    for pid in pids or []:
+        if pid == settings_schema.PRIMARY or not settings_schema.valid_printer_id(pid):
+            continue
+        for spec in settings_schema.PRINTER_SPECS:
+            if "default" in spec:
+                out = _deep_merge(out, _explode(
+                    settings_schema.printer_prefix(pid) + spec["path"], spec["default"]))
+    return out
+
+
 class LiveSection:
     """A read-through view of one config section.
 
@@ -180,6 +198,9 @@ class ConfigStore:
         with self._lock:
             self._set = stored
             merged = dict(self._defaults)
+            pids = stored.get("printers")
+            if isinstance(pids, list):
+                merged = _deep_merge(merged, printer_defaults(pids))
             for path, value in stored.items():
                 merged = _deep_merge(merged, _explode(path, value))
             # rebound whole, never mutated in place: the MQTT thread reads this

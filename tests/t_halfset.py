@@ -81,6 +81,10 @@ assert not risky, ("these settings are read with [] but can legitimately be "
 print(f"{len(subs)} settings are subscripted, none of them one that can be blank")
 
 # --- the printer itself: no address is a message, not a KeyError loop -------
-assert 'CFG.get("ip")' in src, "mqtt_worker no longer checks for a printer address"
+# one worker per printer, each asking its own printer for the address
+body = src[src.index("def mqtt_worker("):]
+body = body[:body.index("\ndef ")]
+assert "ip = p.ip" in body and "if not ip:" in body, \
+    "mqtt_worker no longer checks for a printer address"
 print("a missing printer address is reported rather than retried silently")
 print("ok")

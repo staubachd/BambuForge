@@ -17,10 +17,17 @@ evolve without manual `ALTER`s.
 
 - **`telemetry`** — flat time-series, one row every `sample_interval_sec`:
   `ts, gcode_state, percent, layer, total_layers, bed_cur, bed_tgt, noz0, noz1,
-  noz_tgt, chamber, fan_cooling, speed_mag, wifi_dbm`.
+  noz_tgt, chamber, fan_cooling, speed_mag, wifi_dbm, printer_id`.
+  Samples are queued in memory and written as one multi-row `INSERT` every
+  `flush_interval_sec` (storage section, default 300), at once on a job state
+  change, and on stop. `history()` merges the queue in, so the chart is live.
+  Reason: on the NAS each commit is an fsync of MariaDB's redo log on btrfs,
+  ~60–120 block writes; per-sample commits kept the disks ticking all print
+  long. A crash loses at most one interval of chart.
 - **`prints`** — one summary row per job: identity (`job_id`, `name`,
   `design_title`, and the MakerWorld `design_id` / `profile_id`), timing
-  (`started_at`, `ended_at`), `final_state`, `total_layers`, the user's group name
+  (`started_at`, `ended_at`), `final_state`, `total_layers`, the printer that
+  made it (`printer_id`, set on insert and never changed), the user's group name
   (`pgroup`), and the cost fields
   (energy Wh, filament grams, per-material price, computed cost). Some columns are
   **immutable once set** (start time, label, filament identity, error code) to keep
@@ -143,21 +150,21 @@ one test, and only the third has anything to do with SQL:
 | **dialect** — the only genuinely database-specific SQL | **5** | yes, and that is the whole list |
 
 The five live in one table, `DIALECTS` at
-[storage.py:256](../storage.py#L256) — one row per backend, and adding a backend is
+[storage.py:270](../storage.py#L270) — one row per backend, and adding a backend is
 filling one in:
 
 | key | sqlite | MariaDB / MySQL | used at |
 |--|--|--|--|
-| `auto` | `AUTOINCREMENT` | `AUTO_INCREMENT` | [storage.py:284](../storage.py#L284) |
-| `blob` | `BLOB` | `LONGBLOB` | [storage.py:285](../storage.py#L285) |
-| `inline_index` | separate `CREATE INDEX` after | inline in `CREATE TABLE` | [storage.py:332](../storage.py#L332) |
-| `columns` | `PRAGMA table_info` | `information_schema.COLUMNS` | [storage.py:428](../storage.py#L428) |
-| `upsert` | `REPLACE INTO` | `REPLACE INTO` | [storage.py:944](../storage.py#L944), [storage.py:955](../storage.py#L955) |
+| `auto` | `AUTOINCREMENT` | `AUTO_INCREMENT` | [storage.py:298](../storage.py#L298) |
+| `blob` | `BLOB` | `LONGBLOB` | [storage.py:299](../storage.py#L299) |
+| `inline_index` | separate `CREATE INDEX` after | inline in `CREATE TABLE` | [storage.py:351](../storage.py#L351) |
+| `columns` | `PRAGMA table_info` | `information_schema.COLUMNS` | [storage.py:447](../storage.py#L447) |
+| `upsert` | `REPLACE INTO` | `REPLACE INTO` | [storage.py:1024](../storage.py#L1024), [storage.py:1035](../storage.py#L1035) |
 
 A sixth key, `server`, is not about SQL: it says whether the backend is reached
 over TCP with a connection per call (and so needs no explicit commit), which is
 the lifecycle question, and it is what the connect branch at
-[storage.py:286](../storage.py#L286) tests.
+[storage.py:300](../storage.py#L300) tests.
 
 Two things make this smaller than it looks. There is **no
 `ON DUPLICATE KEY UPDATE` anywhere** — the `prints` and `filaments` upserts are
@@ -184,7 +191,7 @@ So, concretely:
   differs), `BYTEA`, a separate `CREATE INDEX`, `INSERT … ON CONFLICT DO UPDATE`
   for those two statements, and a slightly different information_schema query.
   `rowcount` is a bonus: Postgres counts matched rows natively, so the
-  `CLIENT.FOUND_ROWS` workaround at [storage.py:302](../storage.py#L302) is not
+  `CLIENT.FOUND_ROWS` workaround at [storage.py:316](../storage.py#L316) is not
   needed. The work that is **not** visible in a grep is type strictness —
   sqlite and MySQL accept `None` or `""` into a `FLOAT`, Postgres does not — and
   finding those needs the test suite run against a live server, not reasoning
@@ -205,6 +212,65 @@ backend ever arrives that is neither.
 ---
 
 ---
+
+## More than one printer
+
+Everything that is per machine lives in one `Printer` object
+([printers.py](../printers.py)) - settings, latest state, the print being
+watched, its energy, the plug reading, the MQTT client, the slicer reader's
+stand-off - and `app.PRINTERS` holds one per printer. app.py's functions take
+the printer they are about as `p=None`, meaning the first one, so code and
+tests written for one printer still read and write printer one; the old module
+names (`app._state`, `app._print_row`, ...) are the first printer's objects, not
+copies.
+
+- **The first printer keeps the flat settings.** `ip`, `serial`, `power.host`
+  and the rest stay where every existing install has them; printer two onwards
+  keeps the same settings under `printer.<id>.` (`settings_schema.spec_for`
+  resolves those paths, `config_store.printer_defaults` lays down their
+  defaults). The same choice Tapo made for `power.*`: no data moves, and a
+  database that has only known one printer reads exactly as it did. The list
+  itself is `cfg.printers`, a short list of ids - the settings table's values
+  are 255 characters, too small for anything holding passwords.
+- **Per-printer keys outside the config** - maintenance resets and intervals,
+  a meter's energy baseline - get the printer id as a prefix (`p2_maint_reset_…`)
+  for every printer but the first (`Printer.skey`).
+- **`printer_id` NULL means the first printer.** Old rows are backfilled once
+  when the column is added, but a backup written before it existed restores
+  without it, so every filter reads `COALESCE(printer_id, 'p1')`.
+- **A backup's secret filter had to learn the prefix.** It used a fixed list of
+  the first printer's secret paths, which would have exported the second
+  printer's access code and plug password. `backup._is_secret` now asks the
+  schema about any `cfg.` key; a test covers it.
+- **One SSE stream, every state tagged.** Each state carries `printer_id`; the
+  page draws the chosen printer's and only updates the others' line in the
+  rail. The rail is built once and updated in place - states arrive about once
+  a second, and a list rebuilt under the pointer swallows the click.
+- **What a report cannot say about the machine** is in
+  `printers.SINGLE_NOZZLE` and `printers.MERGES_FRAMES`. A one-nozzle printer
+  may send no extruder array (its temperature is in `nozzle_temper`), and if it
+  does send one, the X2D's reversed numbering must not rename its only nozzle
+  "Nozzle 2 (Bowden)" - but the X2D's top level carries a `nozzle_temper` too,
+  so the parser is told rather than guessing. The P1/A1 series send deltas
+  after the first full report; their frames are deep-merged
+  (`Printer.merge_frame`) before parsing. **The P2S is in both sets as the
+  cautious guess** - merging a full report changes nothing, replacing state
+  with a delta loses it - to be confirmed against a captured report.
+- **The P2S gets TLS 1.2 at most** (`printers.TLS12_ONLY`), on MQTT and on
+  FTPS: its firmware 01.02.00.00 never answers a TLS 1.3 hello, so a default
+  handshake hangs - ha-bambulab caps every connection for the same reason. The
+  X2D keeps the handshake it always had.
+- **The P2S's MQTT is the same protocol** as the X2D's: port 8883, user `bblp`
+  with the LAN access code, `device/<serial>/report`, `pushall`, `get_version`.
+  Reading works without anything signed. Commands fall under the same
+  authorization check as on the X2D (see
+  [MQTT command verification](#mqtt-command-verification)); only the printer's
+  Developer Mode lifts it, and that takes the printer off the cloud - which the
+  cloud enrichment of print grams depends on.
+- **Two printers can be "live" on one job id** only in theory: Bambu task ids
+  are global. The checks that refuse to touch a running print ask every
+  printer (`_live_on_printer`), and the ones that update the tile of a print
+  being watched find the printer watching it (`_printer_of_job`).
 
 ## How the tricky bits work
 

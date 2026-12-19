@@ -67,7 +67,10 @@ SECRET_KEYS = {"cfg." + p for p in settings_schema.SECRETS}
 
 
 def _is_secret(skey: str) -> bool:
-    return skey in SECRET_KEYS
+    # a second printer's access code and plug password are secrets too, under
+    # printer.<id>. - the fixed list only knows the first printer's paths
+    return skey in SECRET_KEYS or (
+        skey.startswith("cfg.") and settings_schema.is_secret(skey[len("cfg."):]))
 
 
 def export(store, include_secrets: bool = False, include_images: bool = True) -> dict:

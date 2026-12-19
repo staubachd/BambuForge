@@ -70,6 +70,28 @@ for i in range(60):
 assert not writes, f"an alternating code spelling wrote {len(writes)} times"
 print("a code that alternates spelling between frames writes nothing")
 
+# --- two printers, one spool type, reported differently --------------------
+# Seen on the NAS with an X2D and a P2S both printing: the X2D read the white
+# PLA's RFID tag, the P2S did not. One fkey, two identities, and with a single
+# memory for both printers every frame of either one was a "change" - ~90
+# UPDATEs a minute. Each printer is quiet about its own report now.
+class P:
+    def __init__(self, pid):
+        self.id = pid
+x2d, p2s = P("p1"), P("p2")
+tagged = frame(tray("GFA00", "FFFFFF", "PLA", "A00-W1", brand="PLA Basic"))
+untagged = frame(tray("GFA00", "FFFFFF", "PLA", None, brand=None, is_bambu=False))
+app._fil_obs.clear()
+del writes[:]
+for i in range(60):
+    if i % 2:
+        app._observe_filaments(copy.deepcopy(untagged), p2s)
+    else:
+        app._observe_filaments(copy.deepcopy(tagged), x2d)
+assert len(writes) == 2, (f"two printers sharing a spool type wrote {len(writes)} "
+                          f"times over 60 frames - once each is the contract")
+print("two printers reporting one spool differently write once each, not per frame")
+
 # --- a real change still gets through --------------------------------------
 app._fil_obs.clear()
 observe(a)

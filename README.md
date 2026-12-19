@@ -10,7 +10,8 @@ unattended on a **Synology NAS**, and runs just as happily on a laptop.
 
 > Written specifically around the X2D (two nozzles, heated chamber, AMS), but the
 > core is the standard Bambu schema and works on other Bambu printers with minor
-> tweaks.
+> tweaks. It watches [more than one printer](#more-than-one-printer) at once - an
+> X2D and a P2S, say - each with its own plug, camera and maintenance.
 
 ![The Now page during a two-colour print](docs/screenshots/now.png)
 
@@ -27,6 +28,7 @@ unattended on a **Synology NAS**, and runs just as happily on a laptop.
   - [Optional extras](#optional-extras)
 - [Updating](#updating)
 - [Configuration](#configuration)
+  - [More than one printer](#more-than-one-printer)
 - [Backup and restore](#backup-and-restore)
 - [HTTP API](#http-api)
 - [Project layout](#project-layout)
@@ -117,12 +119,28 @@ One screenshot per page, in the order of the sidebar. Every figure, print and
 model in them is **demo data** — the app was run against a seeded database and
 a simulated printer, so nothing here is a real workshop.
 
-- [Printer › Now](#printer--now) · [Hardware](#printer--hardware) · [USB drive](#printer--usb-drive) · [Raw data](#printer--raw-data)
+- [Printer › Overview](#printer--overview) · [Now](#printer--now) · [Hardware](#printer--hardware) · [USB drive](#printer--usb-drive) · [Raw data](#printer--raw-data)
 - [Prints › History](#prints--history) · [Statistics](#prints--statistics)
 - [Filament › Inventory](#filament--inventory) · [Purchases](#filament--purchases)
 - [Workshop › Maintenance](#workshop--maintenance) · [Notes](#workshop--notes)
 - [MakerWorld › Discover](#makerworld--discover) · [Model page](#makerworld--model-page)
 - [Settings](#settings) · [Setup wizard](#setup-wizard)
+
+#### Printer › Overview
+
+Every printer at a glance — with one printer as with several. A strip across the
+top adds them up: how many are printing and what the others are doing, which
+print finishes next and when, what the plugs draw now and have used today, what
+the running prints have cost so far, and how many prints finished today. Below
+it a card per printer: the job with its percent, time left, finish time and
+when it started; the step it is on when it is not just printing; layer, layer
+height, filament changes, speed mode and part cooling; the temperatures; every
+spool with what is left on it, the one feeding marked, and the AMS humidity;
+power, cost so far and at the end, material and energy of the job; nozzle size,
+Wi-Fi and a waiting firmware update. An idle printer shows its last print (time,
+duration, grams, cost, marked if it failed) and what it made today. The page
+only shows — a click on a card opens that printer's Now page, where the
+controls are.
 
 #### Printer › Now
 
@@ -235,7 +253,9 @@ stock*), and the page says how often the model has been printed here already.
 Behind the gear at the bottom of the sidebar. Everything is stored in the
 database and grouped into tabs — Printer, Cost, Filament, Controls, Recording,
 Power, Cloud, Slicer, Camera — plus Database and Backup. Each field says
-whether it applies immediately or needs a restart.
+whether it applies immediately or needs a restart; **Restart app** at the top
+of the page (or **Restart now** under a save that needs one) does that from the
+browser. The page comes back by itself, and a running print is picked up again.
 
 ![Settings](docs/screenshots/settings.png)
 
@@ -295,10 +315,18 @@ being switched on. Steps 1–6 are one-time.
 
 #### 1. Install Python 3
 
-**Package Center** → search **Python 3** → **Install**.
+Python **3.11 or newer** is recommended: with it the smart plugs also report
+voltage and current (the `tapo` library needs 3.11 for that). Synology's own
+Package Center only offers 3.9, so add the SynoCommunity source
+(**Package Center → Settings → Package Sources → Add**, location
+`https://packages.synocommunity.com/`) and install **Python 3.12** from the
+**Community** section. It lands at `/usr/local/bin/python3.12`.
 
-> Synology also ships an older `python3` in `/bin`. Use the package's interpreter,
-> at `/var/packages/Python3.9/target/usr/bin/python3.9` — the commands below do.
+Python 3.9 from Synology's **Package Center** works too; the plugs then report
+watts and energy but no voltage or current.
+
+> Synology also ships an older `python3` in `/bin`. Use the package's interpreter -
+> the commands below do.
 
 #### 2. Create the database
 
@@ -330,7 +358,8 @@ Enable SSH (**Control Panel → Terminal & SNMP → Enable SSH service**), then:
 
 ```sh
 cd /volume1/apps/bambuforge
-/var/packages/Python3.9/target/usr/bin/python3.9 -m venv venv
+/usr/local/bin/python3.12 -m venv venv
+# or, with Synology's Python 3.9: /var/packages/Python3.9/target/usr/bin/python3.9 -m venv venv
 ./venv/bin/python3 -m pip install --upgrade pip
 ./venv/bin/python3 -m pip install -r requirements.txt
 ```
@@ -466,9 +495,13 @@ exception is the database connection itself, which obviously cannot live in the
 database: the wizard writes it to `instance/db.json` (seven keys, `chmod 600`,
 git-ignored).
 
-Settings are grouped into tabs — Printer, Cost, Filament, Power, Cloud, Slicer,
-Camera, Recording, Controls — plus a read-only **Database** tab and a **Backup**
-tab. Each field says whether it takes effect immediately or needs a restart.
+Settings are grouped into tabs. **Printers & plugs** comes first: every printer
+with its address, serial, firmware and status, every plug with what it reads
+now, and the buttons to add a printer or a plug. Then one tab per printer,
+named after it, holding its own settings and its plug's; then Cost, Filament,
+Cloud, Slicer, Camera, Recording, Controls, a read-only **Database** tab and a
+**Backup** tab. Each field says whether it takes effect immediately or needs a
+restart.
 
 Two environment variables exist: `BAMBU_PORT` (default `8770`) and `BAMBU_HOST`.
 
@@ -476,6 +509,56 @@ Two environment variables exist: `BAMBU_PORT` (default `8770`) and `BAMBU_HOST`.
 > and the wizard arrives prefilled from it, credentials included; on finish it is
 > renamed to `.imported` and never read again. Headless equivalent:
 > `python tools/import_config.py --write`.
+
+### More than one printer
+
+**Settings → Printers & plugs → Add a printer** takes a name and a model,
+nothing else, so a printer that has been ordered but not delivered can be added
+ahead of time. It then shows in the rail as *not set up yet* and connects to
+nothing. Once it is there, fill in its address, serial and LAN access code on
+its own tab (the tab carries its name) and save: it connects there and then.
+**Add a plug** on the same page switches on the plug of a printer that has none;
+it starts reading as soon as its details are saved. No restart for either - only
+changing a connection that is already running needs one.
+
+What each printer has to itself: its MQTT connection, its smart plug (address,
+model, poll interval), its camera stream, its USB drive, its raw data, its
+maintenance schedule and hours, and its telemetry. What they share: filament
+stock, purchases, prices, notes, the cloud account, the **Tapo account** (entered
+once on *Printers & plugs*, used by every plug), the recording mode.
+
+- **Overview shows all of them**: one card per printer, side by side, under a
+  strip that adds them up (see [Printer › Overview](#printer--overview)). It
+  only shows; a click on a card opens that printer's own Now page, where the
+  controls are. Now stays one printer's page.
+- **The rail** lists every printer with its state, progress and time left; a
+  click picks which one the printer pages, Live and Maintenance show. On a phone
+  the same choice sits in the top bar.
+- **History and Statistics** show all printers, each print marked with the one
+  that made it, and narrow to one with the filter in the top bar. Statistics
+  also splits the totals by printer.
+- **A spool** in either AMS counts as loaded, and the inventory says which
+  printer it is in.
+
+**Plugs, idle and standby.** A Tapo plug is read every 20 s (its *Poll every*)
+while its printer prints, for the cool-down after and while a page is open;
+otherwise at its *Poll when idle* pace - every 5 minutes by default, down to
+not at all. A print starting is noticed on its first report either way. With
+`tapo` 0.12.2 or newer (Python 3.11+) the plug also reports voltage and
+current. **Statistics → Standby** shows, per printer and month, what the plug
+drew while nothing printed - the plug's own monthly total minus the prints'
+energy - with its cost and, for this month, the average idle draw.
+
+With one printer the rail and the history look as they always did; Settings
+still opens on *Printers & plugs*, with that one printer's tab beside it. The first printer keeps the settings it always had;
+everything recorded before a second one existed belongs to it. Removing a printer
+keeps its prints in the history, under its name.
+
+> **P2S, on delivery:** switch on LAN mode live view at the printer for the
+> camera, and capture one report with `python tools/capture_sample.py` - the
+> P2S is read as a one-nozzle printer that sends partial reports, which is the
+> cautious reading until a real report confirms it
+> ([internals](docs/INTERNALS.md#more-than-one-printer)).
 
 ---
 
@@ -510,16 +593,19 @@ Everything the dashboard does is a plain HTTP endpoint.
 | Method & path | Purpose |
 |---|---|
 | `GET /` | The dashboard (a single HTML file). |
-| `GET /events` | **SSE** stream of the live printer state. |
-| `GET /api/state` | The same state, once. |
+| `GET /events` | **SSE** stream of every printer's live state; each carries its `printer_id`. |
+| `GET /api/printers` | The printers, and what each is doing. |
+| `POST /api/printers/add` · `POST /api/printers/remove` | Add a printer (`name`, `model`) or take one off the list. |
+| `GET /api/state` | One printer's state, once. |
 | `GET /api/history?hours=` | Telemetry time-series for the charts. |
-| `GET /api/prints?limit=` | Print history with costs. |
-| `GET /api/stats` | Aggregates for the Statistics tab. |
+| `GET /api/prints?limit=` | Print history with costs; `printer=` narrows it to one printer. |
+| `GET /api/stats` | Aggregates for the Statistics tab, split by printer; `printer=` narrows it. |
 | `GET /api/filaments` | Inventory: identities, usage, stock, prices. |
 | `GET /api/storage` | What is on the printer's USB drive, and how full it is. |
 | `GET /api/slicer` | What the slicer reader has been doing. |
 | `GET /api/settings` · `POST /api/settings` | Read and write settings. |
 | `GET /api/backup` · `POST /api/backup/restore` | Export / import everything. |
+| `POST /api/restart` | Restart the app in place (same PID, so `start.sh` keeps track of it). Linux only; on Windows restart it from the console. |
 | `POST /api/prints/label` | Rename a print. |
 | `POST /api/prints/group` | Group prints under a name; a blank name ungroups. |
 | `POST /api/prints/filament` | Override the filament grams. |
@@ -540,6 +626,11 @@ Everything the dashboard does is a plain HTTP endpoint.
 | `GET /api/mw/creator/<uid>?offset=` | One channel and a page of its models. |
 | `GET /api/diag` | What the app is writing, and how often. |
 
+Everything about one machine - state, history, storage, raw data, maintenance,
+the print controls, the light, slot assignment, a MakerWorld model's AMS match -
+takes `?printer=<id>` (or `"printer"` in a POST body) and means the first printer
+without it.
+
 ---
 
 ## Project layout
@@ -548,6 +639,7 @@ Everything the dashboard does is a plain HTTP endpoint.
 |---|---|
 | `app.py` | The whole backend: MQTT thread, Flask routes, SSE, background workers. |
 | `bambu_state.py` | Turns the printer's messy report into a clean state dict. Pure, with a self-test. |
+| `printers.py` | One object per printer: its settings, state, print being watched, plug reading; the maintenance schedule per model. |
 | `storage.py` | One store, three backends (SQLite / MariaDB / MySQL). |
 | `gcode_meta.py` | Reads slicer metadata off the printer's USB drive over FTPS. |
 | `filament_catalog.py` | Colour-code → colour-name table and the order-confirmation parser. |

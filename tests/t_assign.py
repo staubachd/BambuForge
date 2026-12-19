@@ -27,11 +27,11 @@ print("off by default ->", c.post("/api/ams/filament",
       json={"slot": 1, "fkey": fkey}).status_code)
 # the gate is config now, and read at call time
 app.CONFIG.set("filament.allow_slot_assign", True)
-app._mqtt_client = None
+app.PRIMARY.mqtt_client = None
 print("not connected ->", c.post("/api/ams/filament",
       json={"slot": 1, "fkey": fkey}).status_code)
 
-fake = FakeMqtt(); app._mqtt_client = fake
+fake = FakeMqtt(); app.PRIMARY.mqtt_client = fake
 print("bad slot      ->", c.post("/api/ams/filament", json={"slot": 9, "fkey": fkey}).get_json())
 print("no such fkey  ->", c.post("/api/ams/filament",
       json={"slot": 1, "fkey": "GFZ99|000000"}).status_code)

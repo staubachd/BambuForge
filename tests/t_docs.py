@@ -30,15 +30,15 @@ sec = readme[start:readme.index("## How the tricky bits work", start)]
 # The table's "used at" column points at where each dialect key is READ, so
 # that is what these lines must contain - not the value it resolves to.
 CITED = {
-    256: "DIALECTS = {",
-    284: 'dialect["auto"]',
-    285: 'dialect["blob"]',
-    286: 'dialect["server"]',
-    302: "FOUND_ROWS",
-    332: 'dialect["inline_index"]',
-    428: 'dialect["columns"]',
-    944: "REPLACE INTO settings",
-    955: "REPLACE INTO hms_ack",
+    270: "DIALECTS = {",
+    298: 'dialect["auto"]',
+    299: 'dialect["blob"]',
+    300: 'dialect["server"]',
+    316: "FOUND_ROWS",
+    351: 'dialect["inline_index"]',
+    447: 'dialect["columns"]',
+    1024: "REPLACE INTO settings",
+    1035: "REPLACE INTO hms_ack",
 }
 # A link's visible label names a line too, and the two rot independently: a
 # bulk update of the hrefs left "[storage.py:717](storage.py#L812)" behind,

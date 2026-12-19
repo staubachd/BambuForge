@@ -42,6 +42,7 @@ import filament_catalog
 import gcode_meta
 import makerworld
 import power_providers
+import printers as printers_mod
 import config_store
 import settings_schema
 from bambu_state import parse_report
@@ -74,10 +75,6 @@ CONFIG = config_store.ConfigStore()
 CONFIG.attach(store)
 CFG = CONFIG.section()
 
-# The serial is restart-only (settings_schema live=False), which is exactly why
-# these can be constants.
-REPORT_TOPIC = f"device/{CFG.get('serial', '')}/report"
-REQUEST_TOPIC = f"device/{CFG.get('serial', '')}/request"
 PUSHALL = json.dumps({"pushing": {"sequence_id": "0", "command": "pushall"}})
 GET_VERSION = json.dumps({"info": {"sequence_id": "0", "command": "get_version"}})
 
@@ -95,27 +92,10 @@ ACTIVE_STATES = {"RUNNING", "PREPARE", "PAUSE", "SLICING"}
 def AUTO_TAIL_SEC():
     return float(CFG.get("storage", {}).get("auto_tail_min", 10)) * 60
 
-# Maintenance schedule for the Bambu Lab X2D. Bambu's official intervals are
-# calendar-based by usage tier (regular use ~1-5 h/day: X/Y axes every 2 months,
-# Z axis every 4 months); converted here to cumulative PRINT hours at ~3 h/day.
-# Every interval is editable from the UI, and each task links to its X2D wiki page.
-_WIKI = "https://wiki.bambulab.com/en"
-MAINT_URL = f"{_WIKI}/x2d/maintenance/periodic-maintenance"
-MAINTENANCE_TASKS = [
-    {"key": "clean_general",   "hours": 50,  "name": "General clean (dust, debris, build plate)",
-     "url": MAINT_URL},
-    {"key": "lube_xy",         "hours": 180, "name": "Clean & lubricate the X/Y axes",
-     "url": f"{_WIKI}/p2s/maintenance/lubricate-x-y-z-axis"},
-    {"key": "lube_idler",      "hours": 270, "name": "Lubricate the X/Y idler pulleys",
-     "url": f"{_WIKI}/p2s/maintenance/idler-pulley-lubrication"},
-    {"key": "lube_z",          "hours": 360, "name": "Clean & lubricate the Z lead screws",
-     "url": f"{_WIKI}/p2s/maintenance/lubricate-x-y-z-axis"},
-    {"key": "clean_fans",      "hours": 200, "name": "Clean fans & air filter",
-     "url": MAINT_URL},
-    {"key": "nozzle_coldpull", "hours": 250, "name": "Hotend cold pull / nozzle clean",
-     "url": MAINT_URL},
-]
-MAINT_KEYS = {t["key"] for t in MAINTENANCE_TASKS}
+# Maintenance schedules are per model, in printers.MAINTENANCE: Bambu's
+# calendar-based advice converted to cumulative PRINT hours at ~3 h/day, every
+# interval editable from the page, kept per printer.
+MAINT_KEYS = printers_mod.all_maintenance_keys()
 
 
 def _load_mode() -> str:
@@ -128,19 +108,75 @@ def _load_mode() -> str:
 
 
 _rec_mode = _load_mode()
-_auto = {"last_active": 0.0}  # when we last saw an active print
-# 'off' also tears down the MQTT connection so the app is completely idle.
+# 'off' also tears down the MQTT connections so the app is completely idle.
 # 'auto' must stay connected - it can't notice a print starting otherwise.
+# One switch for the workshop, not one per printer.
 _mqtt_enabled = threading.Event()
 if _rec_mode != "off":
     _mqtt_enabled.set()
-# Live handle to the connected MQTT client, so request-topic commands (e.g. the
-# chamber LED) can be published from Flask endpoints. None while disconnected.
-_mqtt_client = None
+
+# ---- the printers ------------------------------------------------------------
+# One Printer per machine (printers.py). Built from the stored list, the first
+# printer always present - an install that has never heard of a second one has
+# exactly the one it always had.
+PRINTERS: dict = {}
 
 
-def _should_record(state: dict) -> bool:
+def _sync_printers() -> None:
+    """Make PRINTERS match the stored list. Existing objects are kept - they
+    hold a running connection and a print being watched - so this only adds
+    the new and drops the removed."""
+    ids = printers_mod.printer_ids(CONFIG)
+    for pid in ids:
+        if pid not in PRINTERS:
+            PRINTERS[pid] = printers_mod.Printer(
+                pid, CONFIG, rec_mode=_rec_mode, stream_enabled=_rec_mode != "off")
+    for pid in [p for p in PRINTERS if p not in ids]:
+        PRINTERS.pop(pid)
+
+
+_sync_printers()
+PRIMARY = PRINTERS[printers_mod.PRIMARY]
+
+
+def _printer(p=None):
+    """The printer a call is about; the first one when the caller does not say."""
+    if p is None:
+        return PRIMARY
+    if isinstance(p, printers_mod.Printer):
+        return p
+    return PRINTERS.get(str(p))
+
+
+def _printer_of_job(job_id) -> "printers_mod.Printer | None":
+    """The printer currently watching this job, if any is."""
+    job_id = str(job_id or "")
+    for p in PRINTERS.values():
+        if job_id and str(p.print_row.get("job_id") or "") == job_id:
+            return p
+    return None
+
+
+def _live_on_printer(job_id) -> bool:
+    """Is some printer printing this job right now?"""
+    job_id = str(job_id or "")
+    for p in PRINTERS.values():
+        with p.state_lock:
+            live = dict(p.state.get("job") or {})
+        if job_id and str(live.get("task_id") or "") == job_id \
+                and live.get("state") in ACTIVE_STATES:
+            return True
+    return False
+
+
+# The first printer's state is also reachable under the names it always had,
+# further down (_state, _print_row, ...). The same objects, not copies: code
+# and tests written for one printer keep reading and writing printer one.
+
+
+def _should_record(state: dict, p=None) -> bool:
     """Whether this sample should be written, per the current mode."""
+    p = _printer(p)
     if _rec_mode == "on":
         return True
     if _rec_mode == "off":
@@ -148,9 +184,9 @@ def _should_record(state: dict) -> bool:
     st = (state.get("job") or {}).get("state")
     now = time.time()
     if st in ACTIVE_STATES:
-        _auto["last_active"] = now
+        p.auto["last_active"] = now
         return True
-    last = _auto["last_active"]
+    last = p.auto["last_active"]
     return bool(last) and (now - last) <= AUTO_TAIL_SEC()
 
 
@@ -160,24 +196,22 @@ def _annotate_acks(state: dict) -> dict:
     return state
 
 # ---- shared state ----------------------------------------------------------
-# How many reports the printer has pushed since start. The frame rate is the
-# denominator for everything else the app does: anything called from on_message
-# happens this often, which is easy to forget when writing it.
-_frames = {"n": 0}
+# How many reports a printer has pushed since start (Printer.frames). The frame
+# rate is the denominator for everything else the app does: anything called
+# from on_message happens this often, which is easy to forget when writing it.
+_frames = PRIMARY.frames
 _started_at = time.time()
 
-_state_lock = threading.Lock()
-_state: dict = {"connected": False, "recording_mode": _rec_mode,
-                "recording_active": False, "stream_enabled": _rec_mode != "off",
-                "job": {"state_label": "Connecting..."}}
+_state_lock = PRIMARY.state_lock
+_state: dict = PRIMARY.state
 _subscribers: list[queue.Queue] = []
 _subs_lock = threading.Lock()
-_last_record = {"ts": 0.0, "state": None}
-_last_raw: dict = {"data": None}  # last full raw report, served by /api/raw
+_last_record = PRIMARY.last_record
+_last_raw: dict = PRIMARY.last_raw  # last full raw report, served by /api/raw
 # Firmware version from the get_version reply. The report's `ver` field is an
 # internal number (e.g. 20000), NOT the user-facing firmware - that is the
 # 'ota' module's sw_ver (e.g. 01.02.00.00), fetched separately on connect.
-_versions: dict = {"firmware": None}
+_versions: dict = PRIMARY.versions
 
 
 def _covered_raw_keys() -> list:
@@ -201,9 +235,9 @@ def _covered_raw_keys() -> list:
 
 
 COVERED_RAW_KEYS = _covered_raw_keys()
-# latest reading from the smart plug (Tapo P110/P110M), polled independently
-_power: dict = {"watts": None, "today_wh": None, "month_wh": None,
-                "ts": 0.0, "error": None}
+# latest reading from the smart plug (Tapo P110/P110M), polled independently;
+# one per printer, this name is the first printer's
+_power: dict = PRIMARY.power
 # live sections, not snapshots: an edit on the Settings page has to reach
 # code that bound these at import
 PWR_CFG = CONFIG.section("power")
@@ -211,10 +245,10 @@ COST_CFG = CONFIG.section("cost")
 CAM_CFG = CONFIG.section("camera")
 # energy consumed by the CURRENT print, integrated from the plug while a job is
 # active. Deliberately not derived from the chart range, which the user changes.
-_job_energy = {"task_id": None, "wh": 0.0, "last_ts": None}
+_job_energy = PRIMARY.job_energy
 
 
-def _accumulate_job_energy(watts) -> None:
+def _accumulate_job_energy(watts, p=None) -> None:
     """Integrate watts over wall-clock time while a print is running.
 
     Pure integration only. `_track_print` is the SINGLE owner of resetting this
@@ -225,29 +259,30 @@ def _accumulate_job_energy(watts) -> None:
     """
     if watts is None:
         return
-    with _state_lock:
-        job = dict((_state.get("job") or {}))
+    p = _printer(p)
+    with p.state_lock:
+        job = dict((p.state.get("job") or {}))
+    je = p.job_energy
     tid = job.get("task_id")
-    if not tid or tid != _job_energy["task_id"]:
+    if not tid or tid != je["task_id"]:
         return  # no job yet, or _track_print hasn't switched over yet
     now = time.time()
     if job.get("state") in ACTIVE_STATES:
-        last = _job_energy["last_ts"]
+        last = je["last_ts"]
         if last and 0 < (now - last) < 300:    # ignore long gaps (app restart etc.)
-            _job_energy["wh"] += watts * (now - last) / 3600.0
-        _job_energy["last_ts"] = now
+            je["wh"] += watts * (now - last) / 3600.0
+        je["last_ts"] = now
     else:
-        _job_energy["last_ts"] = None          # pause the integration when idle
+        je["last_ts"] = None          # pause the integration when idle
 
 
-_print_row = {"job_id": None, "started_at": None, "peak_w": 0.0, "seen_active": False,
-              "design_id": None, "profile_id": None}
-_last_print_write = {"ts": 0.0, "state": None}
+_print_row = PRIMARY.print_row
+_last_print_write = PRIMARY.last_print_write
 # Jobs the user deleted from the history. The printer keeps reporting the last
 # job's task_id for as long as it sits idle, so without a tombstone the next
 # persist tick would write the row straight back. Only the job currently being
 # tracked can be resurrected, so the set is cleared when a new job starts.
-_deleted_jobs: set[str] = set()
+_deleted_jobs: set[str] = PRIMARY.deleted_jobs
 
 
 def _error_code(state: dict):
@@ -256,8 +291,10 @@ def _error_code(state: dict):
     return errs.get("print_error") or errs.get("mc_code") or errs.get("fail_reason")
 
 
-def _track_print(state: dict) -> None:
+def _track_print(state: dict, p=None) -> None:
     """Keep the in-memory summary of the print currently being watched."""
+    p = _printer(p)
+    _print_row, _deleted_jobs, _job_energy = p.print_row, p.deleted_jobs, p.job_energy
     job = state.get("job") or {}
     tid = job.get("task_id")
     if not tid:
@@ -328,17 +365,26 @@ def _track_print(state: dict) -> None:
         _print_row["peak_w"] = max(_print_row["peak_w"], float(w))
 
 
-def _maybe_persist_print(state: dict) -> None:
-    """Write history on any state change, else once a minute.
+# How often a running print's row (energy, peak) is rewritten between state
+# changes. Was 60 s; with two printers that alone was two fsync'd commits a
+# minute on the NAS. The live tile reads memory, so only the history list and
+# a crash see the difference.
+PRINT_WRITE_SEC = 300
+
+
+def _maybe_persist_print(state: dict, p=None) -> None:
+    """Write history on any state change, else every PRINT_WRITE_SEC.
 
     Deliberately NOT tied to the telemetry recording gate: a print is one small
     row, and it must still be captured when Auto mode is otherwise idle.
     """
+    p = _printer(p)
+    _last_print_write = p.last_print_write
     st = (state.get("job") or {}).get("state")
     now = time.time()
-    if st != _last_print_write["state"] or (now - _last_print_write["ts"]) >= 60:
+    if st != _last_print_write["state"] or (now - _last_print_write["ts"]) >= PRINT_WRITE_SEC:
         changed = st != _last_print_write["state"]
-        _persist_print(state)
+        _persist_print(state, p)
         _last_print_write.update(ts=now, state=st)
         # a print just ended -> fetch its filament data now instead of waiting
         # out the poll interval
@@ -352,9 +398,11 @@ def _maybe_persist_print(state: dict) -> None:
                 _slicer_kick.set()
 
 
-def _persist_print(state: dict) -> None:
+def _persist_print(state: dict, p=None) -> None:
     """Write the current print to the history table. Called on every stored
     sample, so an in-progress print is already in the table if we crash."""
+    p = _printer(p)
+    _print_row, _deleted_jobs, _job_energy = p.print_row, p.deleted_jobs, p.job_energy
     job = state.get("job") or {}
     tid = job.get("task_id")
     if not tid or _print_row["job_id"] != tid:
@@ -392,6 +440,8 @@ def _persist_print(state: dict) -> None:
             energy_wh=energy,
             cost=cost,
             peak_w=peak,
+            # only ever written by the INSERT: a print does not change printer
+            printer_id=p.id,
         )
         _print_row["stored"] = {**stored, "energy_wh": energy, "peak_w": peak,
                                 "started_at": _print_row["started_at"],
@@ -499,33 +549,147 @@ def _cost_block_uncached() -> dict:
         return {"power_wh": round(pw, 1), "power_cost": round(pc, 4),
                 "material_g": round(mg, 1), "material_cost": round(mc, 4)}
 
-    last = None
-    if prints:
-        r = prints[0]   # recent_prints is ordered newest-first
+    def last_of(r):
         pc, mc = r.get("cost") or 0, r.get("filament_cost") or 0
-        last = {
+        return {
             "name": r.get("label") or r.get("design_title") or r.get("name"),
             "power_cost": r.get("cost"), "material_cost": r.get("filament_cost"),
             "total": round(pc + mc, 4), "grams": _grams(r), "wh": r.get("energy_wh"),
             "running": not r.get("ended_at"),
         }
 
+    # recent_prints is ordered newest-first; the live tile shows the last print
+    # of the printer it is about, so there is one per printer as well
+    last = last_of(prints[0]) if prints else None
+    last_by = {}
+    for r in prints:
+        pid = r.get("printer_id") or printers_mod.PRIMARY
+        if pid not in last_by:
+            last_by[pid] = last_of(r)
+
     return {
         "currency": cur, "price_per_kwh": price,
         "windows": {"today": window(t_today), "week": window(t_week),
                     "month": window(t_month)},
         "last": last,
+        "last_by_printer": last_by,
     }
 
 
-def _stats_block() -> dict:
+def _printer_names() -> dict:
+    """{printer id: name to show}, the printers that exist now."""
+    return {pid: p.name for pid, p in PRINTERS.items()}
+
+
+def _printer_label(pid: str, names: dict | None = None) -> str:
+    """What to call the printer a print was made on. A printer taken off the
+    list keeps its stored settings, so its prints keep their name too."""
+    names = _printer_names() if names is None else names
+    if pid in names:
+        return names[pid]
+    pre = settings_schema.printer_prefix(pid)
+    return (str(CONFIG.get(pre + "name") or "").strip()
+            or str(CONFIG.get(pre + "model") or "").strip() or pid.upper())
+
+
+def _by_printer(prints: list) -> list:
+    """Totals per printer, for the statistics page: which machine did what."""
+    names = _printer_names()
+    out = {}
+    for r in prints:
+        pid = r.get("printer_id") or printers_mod.PRIMARY
+        b = out.setdefault(pid, {"id": pid, "name": _printer_label(pid, names),
+                                 "prints": 0, "finished": 0, "failed": 0,
+                                 "print_seconds": 0.0, "energy_wh": 0.0,
+                                 "filament_g": 0.0, "cost": 0.0})
+        b["prints"] += 1
+        st = r.get("final_state")
+        b["finished"] += st == "FINISH"
+        b["failed"] += st == "FAILED"
+        s, e = r.get("started_at"), r.get("ended_at")
+        if s and e and e > s:
+            b["print_seconds"] += e - s
+        b["energy_wh"] += r.get("energy_wh") or 0
+        b["filament_g"] += _grams(r) or 0
+        b["cost"] += (r.get("cost") or 0) + (r.get("filament_cost") or 0)
+    order = list(PRINTERS)
+    rows = sorted(out.values(), key=lambda b: (order.index(b["id"]) if b["id"] in order
+                                               else len(order), b["id"]))
+    for b in rows:
+        b.update(print_seconds=round(b["print_seconds"]), energy_wh=round(b["energy_wh"], 1),
+                 filament_g=round(b["filament_g"], 1), cost=round(b["cost"], 4))
+    return rows
+
+
+def _standby_block(prints: list, printer_id: str | None = None) -> list:
+    """What each printer's plug drew while nothing printed, per month.
+
+    The plug counts everything that went through it (its monthly totals, read
+    a few times a day); the prints' own energy is integrated while they run.
+    The difference is standby: the printer switched on and idle - screen,
+    fans, the AMS, the camera. A print that spans two months counts in the one
+    it started in, so the split at a month's edge is approximate; a month's
+    total never goes below zero for it.
+    """
+    price = float(COST_CFG.get("price_per_kwh", 0) or 0)
+    now = datetime.now()
+    this_month = now.strftime("%Y-%m")
+    out = []
+    for p in PRINTERS.values():
+        if printer_id and p.id != printer_id:
+            continue
+        pw = p.power
+        months = dict(pw.get("months") or {})
+        if pw.get("month_wh") is not None:
+            months[this_month] = pw["month_wh"]     # live, fresher than the series
+        if not months:
+            continue
+        print_wh, print_s = {}, {}
+        for r in prints:
+            if (r.get("printer_id") or printers_mod.PRIMARY) != p.id or not r.get("started_at"):
+                continue
+            mk = datetime.fromtimestamp(r["started_at"]).strftime("%Y-%m")
+            print_wh[mk] = print_wh.get(mk, 0.0) + (r.get("energy_wh") or 0)
+            s, e = r.get("started_at"), r.get("ended_at") or time.time()
+            print_s[mk] = print_s.get(mk, 0.0) + max(0.0, e - s)
+        rows = []
+        for mk in sorted(months, reverse=True)[:12]:
+            plug = float(months[mk] or 0)
+            pr = round(print_wh.get(mk, 0.0), 1)
+            sb = max(0.0, plug - pr)
+            rows.append({"month": mk, "plug_wh": round(plug, 1), "print_wh": pr,
+                         "standby_wh": round(sb, 1),
+                         "standby_cost": round(sb / 1000.0 * price, 4) if price else None})
+        # months before the plug was in use read 0: they say nothing about
+        # standby, so the empty tail of the list is left off
+        while rows and rows[-1]["plug_wh"] == 0 and rows[-1]["month"] != this_month:
+            rows.pop()
+        cur = next((x for x in rows if x["month"] == this_month), None)
+        avg_w = None
+        runtime = pw.get("month_runtime_min")
+        if cur and runtime:
+            # over the hours the plug was on and not printing: switched off at
+            # the plug is not idle
+            idle_h = runtime / 60.0 - print_s.get(this_month, 0.0) / 3600.0
+            if idle_h >= 1:
+                avg_w = round(cur["standby_wh"] / idle_h, 1)
+        out.append({"id": p.id, "name": p.name, "months": rows, "this_month": cur,
+                    "idle_avg_w": avg_w})
+    return out
+
+
+def _stats_block(printer_id: str | None = None) -> dict:
     """Lifetime analytics over the whole prints table: totals, success rate,
-    per-month trend and the most-printed models."""
+    per-month trend and the most-printed models. `printer_id` narrows all of it
+    to one printer; the per-printer split is always over every print."""
     cur = COST_CFG.get("currency", "€")
     try:
-        prints = store.all_prints()
+        everything = store.all_prints()
     except Exception:
-        prints = []
+        everything = []
+    prints = everything if not printer_id else [
+        r for r in everything
+        if (r.get("printer_id") or printers_mod.PRIMARY) == printer_id]
 
     fin = fail = 0
     dur = eng = pcost = fil = mcost = mpaid = 0.0
@@ -632,6 +796,9 @@ def _stats_block() -> dict:
         # how many prints have a measured power figure at all
         "power_measured": {"prints": measured, "of": len(prints)},
         "dearest": dearest,
+        "printer": printer_id,
+        "by_printer": _by_printer(everything),
+        "standby": _standby_block(everything, printer_id),
     }
 
 
@@ -647,11 +814,12 @@ def _rule_bucket(rule) -> str:
     return "matrix"     # slot, filament id, brand x material, material
 
 
-def _recorded_print_hours() -> float:
-    """Cumulative printing time from completed prints, in hours."""
+def _recorded_print_hours(p=None) -> float:
+    """Cumulative printing time from this printer's completed prints, in hours."""
+    p = _printer(p)
     total = 0.0
     try:
-        for r in store.all_prints():
+        for r in store.all_prints(printer_id=p.id):
             s, e = r.get("started_at"), r.get("ended_at")
             if s and e and e > s:
                 total += (e - s)
@@ -667,16 +835,20 @@ def _setting_float(key: str, default: float) -> float:
         return float(default)
 
 
-def _maintenance_block() -> dict:
-    """Per-task maintenance status driven by cumulative print hours. Each task's
-    'since' is measured from its last reset; overdue at >=interval, soon at >=80%."""
-    recorded = _recorded_print_hours()
-    offset = _setting_float("maint_offset_hours", 0.0)
+def _maintenance_block(p=None) -> dict:
+    """Per-task maintenance status driven by cumulative print hours, for one
+    printer. Each task's 'since' is measured from its last reset; overdue at
+    >=interval, soon at >=80%."""
+    p = _printer(p)
+    sched = printers_mod.maintenance_for(p.model)
+    MAINT_URL = sched["url"]
+    recorded = _recorded_print_hours(p)
+    offset = _setting_float(p.skey("maint_offset_hours"), 0.0)
     tasks = []
-    for tk in MAINTENANCE_TASKS:
+    for tk in sched["tasks"]:
         key = tk["key"]
-        interval = _setting_float(f"maint_interval_{key}", tk["hours"])
-        reset = _setting_float(f"maint_reset_{key}", 0.0)
+        interval = _setting_float(p.skey(f"maint_interval_{key}"), tk["hours"])
+        reset = _setting_float(p.skey(f"maint_reset_{key}"), 0.0)
         since = max(0.0, recorded - reset)
         if since >= interval:
             status = "overdue"
@@ -685,20 +857,25 @@ def _maintenance_block() -> dict:
         else:
             status = "ok"
         tasks.append({
-            "key": key, "name": tk["name"], "url": tk.get("url", MAINT_URL),
+            "key": key, "name": tk["name"], "url": tk.get("url") or MAINT_URL,
             "interval_hours": round(interval, 1),
             "since_hours": round(since, 1), "due_in_hours": round(interval - since, 1),
             "status": status, "last_reset_hours": round(reset, 1),
         })
     return {"recorded_hours": round(recorded, 1), "offset_hours": round(offset, 1),
-            "total_hours": round(recorded + offset, 1), "url": MAINT_URL, "tasks": tasks}
+            "total_hours": round(recorded + offset, 1), "url": MAINT_URL, "tasks": tasks,
+            "printer": p.id, "model": p.model}
 
 
-def _publish_state(new_state: dict) -> None:
-    """Store latest state and fan it out to all connected SSE clients."""
-    with _state_lock:
-        _state.clear()
-        _state.update(new_state)
+def _publish_state(new_state: dict, p=None) -> None:
+    """Store a printer's latest state and fan it out to all connected SSE
+    clients. Every state carries its printer's id, which is how the page tells
+    the streams of two printers apart on the one connection."""
+    p = _printer(p)
+    new_state["printer_id"] = p.id
+    with p.state_lock:
+        p.state.clear()
+        p.state.update(new_state)
     payload = json.dumps(new_state)
     with _subs_lock:
         for q in list(_subscribers):
@@ -710,17 +887,20 @@ def _publish_state(new_state: dict) -> None:
 
 # ---- MQTT collector thread -------------------------------------------------
 def on_connect(client, userdata, flags, rc, *_):
+    p = _printer(userdata if isinstance(userdata, printers_mod.Printer) else None)
     if rc == 0:
-        client.subscribe(REPORT_TOPIC)
-        client.publish(REQUEST_TOPIC, PUSHALL)
-        client.publish(REQUEST_TOPIC, GET_VERSION)  # for the real firmware version
-        print(f"[mqtt] connected, subscribed to {REPORT_TOPIC}")
+        client.subscribe(p.report_topic)
+        client.publish(p.request_topic, PUSHALL)
+        client.publish(p.request_topic, GET_VERSION)  # for the real firmware version
+        print(f"[mqtt:{p.id}] connected, subscribed to {p.report_topic}")
     else:
-        print(f"[mqtt] connect failed rc={rc}")
+        print(f"[mqtt:{p.id}] connect failed rc={rc}")
 
 
 def on_message(client, userdata, msg):
-    _frames["n"] += 1
+    # each printer's client carries its Printer as userdata
+    p = _printer(userdata if isinstance(userdata, printers_mod.Printer) else None)
+    p.frames["n"] += 1
     try:
         raw = json.loads(msg.payload)
     except ValueError:
@@ -728,20 +908,26 @@ def on_message(client, userdata, msg):
     info = raw.get("info")
     if info and "module" in info:   # get_version reply - grab the real firmware
         mods = {m.get("name"): m.get("sw_ver") for m in info.get("module") or []}
-        _versions["firmware"] = mods.get("ota") or _versions["firmware"]
+        p.versions["firmware"] = mods.get("ota") or p.versions["firmware"]
         return
     if "print" not in raw:
         return  # ignore non-status frames
+    if p.merges_frames:      # a model that sends only what changed
+        raw = p.merge_frame(raw)
     if len(raw.get("print", {})) > 40:   # keep the last *full* report for /api/raw
-        _last_raw["data"] = raw
-    state = parse_report(raw)
+        p.last_raw["data"] = raw
+    state = parse_report(raw, single_nozzle=p.single_nozzle)
     _enrich_ams(state)
-    _observe_filaments(state)
-    if _versions["firmware"]:   # override the misleading `ver` with the ota version
-        state["printer"]["firmware"] = _versions["firmware"]
+    _observe_filaments(state, p)
+    if p.versions["firmware"]:   # override the misleading `ver` with the ota version
+        state["printer"]["firmware"] = p.versions["firmware"]
+    state["printer"]["name"] = p.name
+    state["printer"]["id"] = p.id
+    if (state.get("job") or {}).get("state") in ACTIVE_STATES:
+        p.last_busy = time.time()      # the plug's pace (_plug_pace)
     state["connected"] = True
     state["updated_at"] = time.time()
-    allowed = _should_record(state)
+    allowed = _should_record(state, p)
     state["recording_mode"] = _rec_mode
     state["recording_active"] = allowed
     # derive, don't hardcode: a message can still arrive during teardown after
@@ -750,33 +936,39 @@ def on_message(client, userdata, msg):
     # which command families this firmware will accept, so the UI can offer only
     # the controls that actually work
     state["controls"] = {"gcode": CTRL_GCODE()}
-    state["power"] = dict(_power)
-    state["cost"] = _cost_block()
-    _track_print(state)
-    _maybe_persist_print(state)
-    _live_changes(state)
-    _live_cost(state)
+    # the plug's monthly totals are for the statistics, not for every frame
+    state["power"] = {k: v for k, v in p.power.items() if k != "months"}
+    cb = _cost_block()
+    state["cost"] = {**cb, "last": (cb.get("last_by_printer") or {}).get(p.id)}
+    _track_print(state, p)
+    _maybe_persist_print(state, p)
+    _live_changes(state, p)
+    _live_cost(state, p)
     # surface the saved label / cloud title on the live tile so it matches history
-    _sn = _print_row.get("stored") or {}
-    if state.get("job") and state["job"].get("task_id") == _print_row.get("job_id"):
+    _sn = p.print_row.get("stored") or {}
+    if state.get("job") and state["job"].get("task_id") == p.print_row.get("job_id"):
         state["job"]["label"] = _sn.get("label")
         state["job"]["design_title"] = _sn.get("design_title")
     _annotate_acks(state)
-    _publish_state(state)
-    _maybe_record(state, allowed)
+    _publish_state(state, p)
+    _maybe_record(state, allowed, p)
 
 
-def _maybe_record(state: dict, allowed: bool) -> None:
+def _maybe_record(state: dict, allowed: bool, p=None) -> None:
     """Downsample: store on a fixed interval, but immediately on a state change
     (e.g. print starts/pauses/finishes) so transitions are never missed."""
     if not allowed:
         return
+    p = _printer(p)
+    _last_record = p.last_record
     now = time.time()
     cur_state = (state.get("job") or {}).get("state")
     changed = cur_state != _last_record["state"]
     if changed or (now - _last_record["ts"]) >= SAMPLE_INTERVAL():
         try:
-            store.record(state)
+            # a transition goes to disk at once; the samples in between wait
+            # for the next batch (see Storage.record)
+            store.record(state, printer_id=p.id, flush=changed)
             _last_record["ts"] = now
             _last_record["state"] = cur_state
         except Exception as e:
@@ -784,43 +976,79 @@ def _maybe_record(state: dict, allowed: bool) -> None:
 
 
 def on_disconnect(client, userdata, *args):
-    print("[mqtt] disconnected")
-    with _state_lock:
-        _state["connected"] = False
+    p = _printer(userdata if isinstance(userdata, printers_mod.Printer) else None)
+    print(f"[mqtt:{p.id}] disconnected")
+    with p.state_lock:
+        p.state["connected"] = False
 
 
-def POWER_PROVIDER():
-    return str(PWR_CFG.get("provider") or "tapo")
+def _plug_pace(p) -> float | None:
+    """How often this printer's plug is read now: seconds, or None for not at
+    all. As often as configured while it prints, for the cool-down tail after
+    and while a page is open to show the reading; otherwise at the idle pace
+    the Settings page chose. Nothing that is costed depends on an idle
+    reading - a print's energy is integrated while it runs, and the standby
+    figures come from the plug's own monthly counter."""
+    poll = max(5.0, float(p.power_cfg.get("poll_sec", 20) or 20))
+    job = p.state.get("job") or {}
+    if job.get("state") in ACTIVE_STATES or time.time() - p.last_busy < AUTO_TAIL_SEC():
+        return poll
+    with _subs_lock:
+        watched = bool(_subscribers)
+    if watched:
+        return poll
+    idle = str(p.power_cfg.get("idle_poll") or "300")
+    if idle == "always":
+        return poll
+    if idle == "viewing":
+        return None
+    try:
+        return max(poll, float(idle))
+    except ValueError:
+        return 300.0
 
 
-def power_worker():
-    """Keep `_power` fed from whichever meter is configured.
+def POWER_PROVIDER(p=None):
+    return str(_printer(p).power_cfg.get("provider") or "tapo")
+
+
+def power_worker(p=None):
+    """Keep a printer's `power` fed from whichever meter it is plugged into.
 
     The provider owns its own loop - Tapo is polled and MQTT is pushed, and one
     shape cannot serve both honestly. All this does is choose one, refuse to
     start a half-configured one, and give it somewhere to report to.
     """
-    name = POWER_PROVIDER()
+    p = _printer(p)
+    tag = "[power]" if p.primary else f"[power:{p.id}]"
+    name = POWER_PROVIDER(p)
     cls = power_providers.PROVIDERS.get(name)
     if cls is None:
-        print(f"[power] no such meter {name!r}; expected one of "
+        print(f"{tag} no such meter {name!r}; expected one of "
               f"{', '.join(sorted(power_providers.PROVIDERS))}")
-        _power.update(error=f"unknown meter {name}")
+        p.power.update(error=f"unknown meter {name}")
         return
 
     # The provider's own settings live under its name for anything but tapo,
     # which was here first and keeps the flat keys its install already has.
-    cfg = PWR_CFG if name == "tapo" else CONFIG.section(f"power.{name}")
+    # A second printer's Tapo plug may share the first one's account.
+    if p.primary:
+        cfg = PWR_CFG if name == "tapo" else CONFIG.section(f"power.{name}")
+    elif name == "tapo":
+        cfg = printers_mod.PowerSettings(p, p.power_section(name))
+    else:
+        cfg = p.power_section(name)
 
     def report(**fields):
-        _power.update(**fields)
+        p.power.update(**fields)
         if "watts" in fields:
-            _accumulate_job_energy(fields["watts"])
+            _accumulate_job_energy(fields["watts"], p)
 
     provider = cls(
         cfg=cfg, report=report, active=_mqtt_enabled.is_set,
-        state_io=(lambda: _load_power_state(name),
-                  lambda d: _save_power_state(name, d)),
+        state_io=(lambda: _load_power_state(name, p),
+                  lambda d: _save_power_state(name, d, p)),
+        pace=lambda: _plug_pace(p),
     )
 
     # Enabled but not filled in is a reachable state: the Settings page can
@@ -828,28 +1056,30 @@ def power_worker():
     # stop, rather than raising in a thread nobody is watching.
     missing = provider.missing()
     if missing:
-        print(f"[power] {name} is enabled, but {', '.join(missing)} not set - "
-              f"fill it in under Settings > Power")
-        _power.update(error="not configured")
+        print(f"{tag} {name} is enabled, but {', '.join(missing)} not set - "
+              f"fill it in under Settings > Printers & plugs (the Tapo account) "
+              f"or Settings > {p.name} (the plug)")
+        p.power.update(error="not configured")
         return
 
-    print(f"[power] meter: {name}")
+    print(f"{tag} meter: {name}")
     provider.run()
 
 
 # Where a provider keeps what it must remember across restarts - for MQTT, the
 # energy counter's value at the start of today and of this month. In the
-# settings table rather than a file, like everything else.
-def _load_power_state(name: str) -> dict:
+# settings table rather than a file, like everything else; one per printer.
+def _load_power_state(name: str, p=None) -> dict:
     try:
-        return json.loads(store.get_setting(f"power_state_{name}", "") or "{}")
+        return json.loads(store.get_setting(_printer(p).skey(f"power_state_{name}"), "")
+                          or "{}")
     except (TypeError, ValueError):
         return {}
 
 
-def _save_power_state(name: str, data: dict) -> None:
+def _save_power_state(name: str, data: dict, p=None) -> None:
     try:
-        store.set_setting(f"power_state_{name}", json.dumps(data))
+        store.set_setting(_printer(p).skey(f"power_state_{name}"), json.dumps(data))
     except Exception as e:
         print(f"[power] could not save the energy baseline: {e}")
 
@@ -1045,10 +1275,10 @@ def _enrich_ams(state: dict) -> None:
         ams["can_assign"] = AMS_ASSIGN()   # hides the button unless switched on
 
 
-_fil_obs = {}   # fkey -> (identity tuple, ts) of what was last written
+_fil_obs = {}   # (printer id, fkey) -> (identity tuple, ts) of what was last written
 
 
-def _observe_filaments(state: dict) -> None:
+def _observe_filaments(state: dict, p=None) -> None:
     """Remember every filament the AMS shows, so the Filament page can still name
     a spool years after it was used up and thrown away.
 
@@ -1077,7 +1307,14 @@ def _observe_filaments(state: dict) -> None:
                      tr.get("brand"),
                      filament_catalog.norm_color(tr.get("color")), tr.get("color_name"),
                      tr.get("type"), bool(tr.get("is_bambu")))
-            prev = _fil_obs.get(fkey)
+            # Remembered per printer: the same spool type in two printers is one
+            # fkey, but each printer reports it its own way - the X2D read the
+            # RFID tag of a white PLA, the P2S did not (no code, no brand,
+            # is_bambu False). With one memory for both, every frame of either
+            # printer looked like a change, and the two wrote alternately on
+            # every frame: ~90 UPDATEs a minute while printing.
+            obs_key = (getattr(p, "id", None), fkey)
+            prev = _fil_obs.get(obs_key)
             if prev and prev[0] == ident and (now - prev[1]) < 3600:
                 continue
             try:
@@ -1085,7 +1322,7 @@ def _observe_filaments(state: dict) -> None:
                     fkey, filament_id=ident[0], code=ident[1], product=ident[2],
                     color=ident[3], color_name=ident[4], type=ident[5],
                     is_bambu=int(ident[6]))
-                _fil_obs[fkey] = (ident, now)
+                _fil_obs[obs_key] = (ident, now)
             except Exception as e:
                 print(f"[filament] upsert failed: {e}")
 
@@ -1306,29 +1543,36 @@ def _filament_stats() -> dict:
         if when and when >= (anchored.get(fkey) or float("inf")):
             b["grams_since"] = b.get("grams_since", 0.0) + grams
 
-    # what is in the AMS right now -> remaining %, slot and the reorder link
-    with _state_lock:
-        ams = json.loads(json.dumps((_state.get("ams") or {})))   # cheap deep copy
+    # what is in the AMS right now -> remaining %, slot and the reorder link.
+    # Every printer's AMS: one shelf feeds them all, so a spool is "loaded"
+    # wherever it sits.
     loaded = {}
     # setdefault, not assignment, and AMS trays before the external holder: the
     # printer keeps reporting the last filament assigned to the external slot
     # even after that spool has been moved into a tray. Same profile and colour
     # means the same identity, so plain assignment let the stale external entry
     # overwrite the real tray and the spool showed as "external" forever.
-    groups = [(u.get("trays") or [], False) for u in (ams.get("units") or [])]
-    groups.append((ams.get("external") or [], True))
-    for trays, ext in groups:
+    groups = []
+    for pr in PRINTERS.values():
+        with pr.state_lock:
+            ams = json.loads(json.dumps((pr.state.get("ams") or {})))   # cheap deep copy
+        groups += [(u.get("trays") or [], False, pr) for u in (ams.get("units") or [])]
+    for pr in PRINTERS.values():
+        with pr.state_lock:
+            ext_trays = json.loads(json.dumps(((pr.state.get("ams") or {}).get("external") or [])))
+        groups.append((ext_trays, True, pr))
+    for trays, ext, pr in groups:
         for tr in trays:
             if tr.get("type"):
                 loaded.setdefault(
                     canon(filament_catalog.key(tr.get("filament_id"), tr.get("color"),
-                                               tr.get("type"))), (tr, ext))
+                                               tr.get("type"))), (tr, ext, pr))
 
     total_g = sum(a["grams"] for a in agg.values()) or 0.0
     out = []
     for fkey, a in agg.items():
         meta = known.get(fkey, {})
-        tr, ext = loaded.get(fkey, (None, False))
+        tr, ext, on = loaded.get(fkey, (None, False, None))
         # RFID truth, whichever source has it: a live tag beats a past snapshot
         is_bambu = (bool(meta["is_bambu"]) if meta.get("is_bambu") is not None
                     else (a["brand"] == "Bambu" if a.get("brand") else None))
@@ -1376,6 +1620,8 @@ def _filament_stats() -> dict:
             "slot": None if (ext or not tr or tr.get("id") is None) else tr["id"] + 1,
             "external": bool(tr) and ext,
             "loaded": bool(tr),
+            # which printer it is loaded in - only worth saying with two
+            "loaded_on": on.name if (on and len(PRINTERS) > 1) else None,
             "remain_pct": tr.get("remain_pct") if tr else None,
             "grams_left": tr.get("grams_left") if tr else None,
             "low": bool(tr.get("low")) if tr else False,
@@ -1400,7 +1646,7 @@ def _filament_stats() -> dict:
             "type": p.get("type"), "grams": 0.0, "cost": 0.0, "prints": 0,
             "share": 0, "first_used": None, "last_used": None, "is_bambu": None,
             "first_seen": None, "slot": None, "external": False, "loaded": False,
-            "remain_pct": None, "grams_left": None, "low": False, "store_url": None,
+            "loaded_on": None, "remain_pct": None, "grams_left": None, "low": False, "store_url": None,
             "bought_g": 0.0, "bought_cost": 0.0, "spools": 0, "orders": 0,
             "last_order": None, "left_g": 0.0, "paid_per_kg": None,
             "unused": True,   # nothing printed with it yet
@@ -1691,10 +1937,7 @@ def _apply_cloud_task(task: dict) -> bool:
     #  2. Never touch the job the printer says it is currently working on.
     extra = {}
     cloud_end = _iso_ts(task.get("endTime")) if task.get("status") == 2 else None
-    with _state_lock:
-        live = dict(_state.get("job") or {})
-    live_active = (str(live.get("task_id") or "") == job_id
-                   and live.get("state") in ACTIVE_STATES)
+    live_active = _live_on_printer(job_id)
     if cloud_end and not row.get("ended_at") and not live_active:
         extra["ended_at"] = cloud_end
         if (row.get("final_state") or "") in ACTIVE_STATES:
@@ -1714,15 +1957,31 @@ def _apply_cloud_task(task: dict) -> bool:
             print(f"[cloud] {job_id}: model id {found[0]} recovered from an "
                   f"earlier print of '{title}'")
 
-    store.update_print_fields(
-        job_id,
-        **extra,
+    fields = dict(
+        extra,
         design_title=title,
         filament_g=round(grams_total, 2) or None,
         filament_detail=json.dumps(detail) if detail else None,
         filament_cost=round(fil_cost, 4) if fil_cost else None,
     )
+    # Every poll re-reads the last 20 tasks of every printer, and nearly all of
+    # them were enriched long ago. Rewriting those rows unchanged was ~26
+    # UPDATEs per poll - each a commit, i.e. a sync on the NAS - plus an
+    # "enriched 26 print(s)" line in app.log every ten minutes, forever.
+    if all(_same_value(row.get(k), v) for k, v in fields.items()):
+        return False
+    store.update_print_fields(job_id, **fields)
     return True
+
+
+def _same_value(old, new) -> bool:
+    """Whether a stored column already holds `new`. Numbers compare with a
+    tolerance, because MariaDB hands a DOUBLE back that need not round-trip
+    the Python float exactly; a false "different" only costs one write."""
+    if isinstance(old, (int, float)) and isinstance(new, (int, float)) \
+            and not isinstance(old, bool) and not isinstance(new, bool):
+        return abs(float(old) - float(new)) < 1e-6
+    return old == new
 
 
 # --------------------------------------------------------------------------
@@ -1753,10 +2012,16 @@ def _live_plate(job_id: str):
     cross-check on the file we already picked by name, for the one print it can
     honestly speak for, and never for an older one.
     """
-    job = (_state.get("job") or {})
-    if job.get("task_id") and str(job["task_id"]) == str(job_id):
-        return _slicer_plate(job.get("file"))
+    for p in PRINTERS.values():
+        job = (p.state.get("job") or {})
+        if job.get("task_id") and str(job["task_id"]) == str(job_id):
+            return _slicer_plate(job.get("file"))
     return None
+
+
+def _printer_of_row(row: dict):
+    """The printer a print row was made on, None if it no longer exists."""
+    return PRINTERS.get(row.get("printer_id") or printers_mod.PRIMARY)
 
 
 def _slicer_apply(row: dict, conn=None) -> bool:
@@ -1771,16 +2036,20 @@ def _slicer_apply(row: dict, conn=None) -> bool:
     subtask = row.get("name")
     if not (job_id and subtask):
         return False
+    # the file is on the drive of the printer that made the print
+    p = _printer_of_row(row)
+    if p is None:
+        return False          # made on a printer since removed
     try:
         meta = gcode_meta.fetch(
-            CFG.get("ip"), CFG.get("access_code"), subtask=subtask,
+            p.ip, p.access_code, subtask=subtask,
             # a job pushed from MakerWorld reports the print profile as its
             # subtask and is written to the drive under the model title, so
             # the subtask alone never finds those files
             design=row.get("design_title"),
             plate=_live_plate(job_id),
             timeout=float(SLICER_CFG.get("timeout_sec", 20) or 20),
-            conn=conn)
+            conn=conn, tls12=p.tls12_only)
     except gcode_meta.SlicerError as e:
         _slicer_last["error"] = str(e)[:200]
         _slicer_tries[job_id] = _slicer_tries.get(job_id, 0) + 1
@@ -1820,10 +2089,10 @@ SLICER_MAX_TRIES = 2
 SLICER_BATCH = 8
 SLICER_GAP = 1.5              # seconds between prints
 SLICER_COOLDOWN = 15 * 60     # after a pass that got nowhere
-_slicer_cooldown = [0.0]      # not before this time
+_slicer_cooldown = PRIMARY.slicer_cooldown   # not before this time (per printer)
 
 
-def _slicer_pending(limit: int = 25) -> list[dict]:
+def _slicer_pending(limit: int = 25, printer_id: str | None = None) -> list[dict]:
     """Prints that have no slicer data yet, newest first.
 
     A running print is skipped: its file is on the drive already, but the row is
@@ -1831,7 +2100,7 @@ def _slicer_pending(limit: int = 25) -> list[dict]:
     gain by racing it.
     """
     out = []
-    for r in store.recent_prints(limit=200):
+    for r in store.recent_prints(limit=200, printer_id=printer_id):
         if not r.get("ended_at"):
             continue
         if _slice_stamp(r) >= gcode_meta.FORMAT:
@@ -1862,20 +2131,38 @@ def _slice_stamp(row: dict) -> int:
 
 
 def _slicer_pass(gap: float = None) -> dict:
-    """One go at the prints that still need reading. Never raises.
+    """One go at the prints that still need reading, on every printer. Never
+    raises. The figures are summed; `skipped` says why nothing was done, and is
+    None as soon as any printer did something."""
+    report = {"ok": 0, "failed": 0, "sessions": 0, "skipped": None}
+    reasons = []
+    for p in list(PRINTERS.values()):
+        one = _slicer_pass_one(p, gap)
+        for k in ("ok", "failed", "sessions"):
+            report[k] += one[k]
+        if one["skipped"]:
+            reasons.append(one["skipped"])
+    if reasons and len(reasons) == len(PRINTERS):
+        report["skipped"] = reasons[0]
+    return report
+
+
+def _slicer_pass_one(p, gap: float = None) -> dict:
+    """One go at one printer's prints that still need reading. Never raises.
 
     Split out of the worker loop so it can be tested: what matters here is how
     it treats the printer, and "how many sessions did that open" is not
     something you can see by reading a thread.
     """
     report = {"ok": 0, "failed": 0, "sessions": 0, "skipped": None}
+    _slicer_cooldown = p.slicer_cooldown
     if not SLICER_CFG.get("enabled"):
         report["skipped"] = "switched off"
         return report
     if time.time() < _slicer_cooldown[0]:
         report["skipped"] = "cooling down"
         return report
-    rows = _slicer_pending(limit=SLICER_BATCH)
+    rows = _slicer_pending(limit=SLICER_BATCH, printer_id=p.id)
     if not rows:
         report["skipped"] = "nothing pending"
         return report
@@ -1886,8 +2173,8 @@ def _slicer_pass(gap: float = None) -> dict:
     # the network, until the printer was power-cycled.
     try:
         conn = gcode_meta.Conn(dial=lambda: gcode_meta.connect(
-            CFG.get("ip"), CFG.get("access_code"),
-            float(SLICER_CFG.get("timeout_sec", 20) or 20)))
+            p.ip, p.access_code,
+            float(SLICER_CFG.get("timeout_sec", 20) or 20), tls12=p.tls12_only))
     except gcode_meta.SlicerError as e:
         # Cannot even get in. Retrying straight away is how a printer that is
         # busy, off, or already overloaded gets hammered - stand well back.
@@ -1965,21 +2252,14 @@ def slicer_worker():
 LIVE_SLICE_DELAY = 30.0      # after the job starts: the row exists, the file is open
 LIVE_SLICE_RETRY = 90.0
 LIVE_SLICE_TRIES = 2
-_live_slice = {"job_id": None, "change_layers": None, "changes": None,
-               "tries": 0, "next_at": 0.0, "busy": False, "done": None,
-               # the whole slicer block of the running print, for the live cost
-               # and the colour column (filaments, grams, layer runs)
-               "meta": None,
-               # counted live, for when the file is not on the drive: what each
-               # nozzle (or the AMS) holds, how many changes were seen, and the
-               # total from an earlier finished run of the same plate
-               "seen": {}, "counted": 0, "dual": False, "started": False,
-               "hist_total": None, "hist_done": False}
+# per printer (printers.new_live_slice); this name is the first printer's
+_live_slice = PRIMARY.live_slice
 
 
-def _live_slice_read(job_id: str) -> None:
+def _live_slice_read(job_id: str, p=None) -> None:
     """Background: the running print's change list, from its row if it has one
     already (an app restart mid-print), otherwise from the drive."""
+    _live_slice = _printer(p).live_slice
     got = None
     counted = True
     try:
@@ -2006,9 +2286,11 @@ def _live_slice_read(job_id: str) -> None:
         _live_slice["busy"] = False
 
 
-def _live_changes(state: dict) -> None:
+def _live_changes(state: dict, p=None) -> None:
     """Put `fil_changes` = {done, total} on a running job, reading the file for
     it once in the background. Silent when it is not known."""
+    p = _printer(p)
+    _live_slice, _live_cost_cache = p.live_slice, p.live_cost_cache
     job = state.get("job") or {}
     tid = str(job.get("task_id") or "")
     if not tid or tid == "0" or job.get("state") not in ACTIVE_STATES:
@@ -2020,17 +2302,17 @@ def _live_changes(state: dict) -> None:
                            seen={}, counted=_stored_changes(tid), dual=False,
                            started=False, hist_total=None, hist_done=False)
         _live_cost_cache.update(job_id=tid, material=None, last=None, last_done=False)
-    _count_changes(state, job, tid)
+    _count_changes(state, job, tid, p)
     if _live_slice["change_layers"] is None:
         if (SLICER_CFG.get("enabled") and not _live_slice["busy"]
                 and _live_slice["tries"] < LIVE_SLICE_TRIES and now >= _live_slice["next_at"]):
             _live_slice["busy"] = True
-            threading.Thread(target=_live_slice_read, args=(tid,), daemon=True,
-                             name="live-slice").start()
+            threading.Thread(target=_live_slice_read, args=(tid, p), daemon=True,
+                             name=f"live-slice-{p.id}").start()
         # No list from the file (yet, or ever: a job sent from the cloud is not
         # always written to the drive). What was counted is still worth showing.
         if _live_slice["started"] and _live_slice["seen"]:
-            total = _history_total(job, tid)
+            total = _history_total(job, tid, p)
             job["fil_changes"] = {"done": _live_slice["counted"], "total": total,
                                   "counted": True,
                                   "total_from": "history" if total is not None else None}
@@ -2064,7 +2346,7 @@ def _stored_changes(tid: str) -> int:
         return 0
 
 
-def _count_changes(state: dict, job: dict, tid: str) -> None:
+def _count_changes(state: dict, job: dict, tid: str, p=None) -> None:
     """Count the running print's filament changes as they happen.
 
     A change is a nozzle going from holding one filament to holding another.
@@ -2075,6 +2357,7 @@ def _count_changes(state: dict, job: dict, tid: str) -> None:
     first layer: loading the first filament is not a change, the slicer does
     not count it either. A frame that does not mention a nozzle leaves what it
     held alone - the printer sends partial frames."""
+    _live_slice = _printer(p).live_slice
     loads = {}
     for n in (state.get("temps") or {}).get("nozzles") or []:
         v = n.get("slot_now")
@@ -2105,10 +2388,11 @@ def _count_changes(state: dict, job: dict, tid: str) -> None:
             print(f"[changes] could not store the count for {tid}: {e}")
 
 
-def _history_total(job: dict, tid: str):
+def _history_total(job: dict, tid: str, p=None):
     """How many changes the same plate made the last time it finished, when the
     sliced file is not there to say: the slicer's count if that run had it,
     else what was counted. Looked up once per job."""
+    _live_slice = _printer(p).live_slice
     if _live_slice["hist_done"]:
         return _live_slice["hist_total"]
     if not (job.get("name") and job.get("total_layers")):
@@ -2138,14 +2422,16 @@ def _history_total(job: dict, tid: str):
 # labelled as one on the page. Power is not estimated: it is the plug's own
 # integral for this job. The projection adds the material total to the power so
 # far stretched over the whole print, once enough of it has run to say.
-_live_cost_cache = {"job_id": None, "material": None, "last": None, "last_done": False}
+_live_cost_cache = PRIMARY.live_cost_cache    # per printer; this is the first's
 LIVE_COST_MIN_FRACTION = 0.05
 
 
-def _live_material(tid: str, meta: dict) -> dict | None:
+def _live_material(tid: str, meta: dict, p=None) -> dict | None:
     """Grams and cost per filament of the whole print, priced by the same rule
     chain as a finished one. Worked out once per job: the prices it reads only
     change when someone edits one, and then the next job picks it up."""
+    p = _printer(p)
+    _live_cost_cache, _print_row = p.live_cost_cache, p.print_row
     if _live_cost_cache["job_id"] == tid and _live_cost_cache["material"] is not None:
         return _live_cost_cache["material"]
     fils = [f for f in (meta.get("filaments") or []) if f.get("grams")]
@@ -2187,8 +2473,10 @@ def _live_material(tid: str, meta: dict) -> dict | None:
     return out
 
 
-def _live_last_of(job: dict, tid: str):
+def _live_last_of(job: dict, tid: str, p=None):
     """The last finished print of the same model, looked up once per job."""
+    p = _printer(p)
+    _live_cost_cache, _print_row = p.live_cost_cache, p.print_row
     if _live_cost_cache["job_id"] == tid and _live_cost_cache["last_done"]:
         return _live_cost_cache["last"]
     last = None
@@ -2218,9 +2506,11 @@ def _layer_colours(meta: dict) -> list | None:
     return [[a, b, [by_id.get(i) for i in ids]] for a, b, ids in runs]
 
 
-def _live_cost(state: dict) -> None:
+def _live_cost(state: dict, p=None) -> None:
     """Put `live_cost`, `layer_runs` and the slicer facts on a running job.
     Silent when nothing is known - the page then leaves those panels out."""
+    p = _printer(p)
+    _job_energy, _live_slice = p.job_energy, p.live_slice
     job = state.get("job") or {}
     tid = str(job.get("task_id") or "")
     if not tid or tid == "0" or job.get("state") not in ACTIVE_STATES:
@@ -2233,7 +2523,7 @@ def _live_cost(state: dict) -> None:
     elif job.get("percent") is not None:
         frac = min(1.0, max(0.0, float(job["percent"]) / 100.0))
     meta = _live_slice.get("meta") if _live_slice.get("job_id") == tid else None
-    mat = _live_material(tid, meta) if meta else None
+    mat = _live_material(tid, meta, p) if meta else None
     out = {"currency": COST_CFG.get("currency", "€"), "fraction": frac,
            "energy_wh": round(wh, 1) if wh is not None else None,
            "energy_cost": round(wh / 1000.0 * price, 4) if wh is not None else None,
@@ -2249,7 +2539,7 @@ def _live_cost(state: dict) -> None:
         out["so_far"] = round((out.get("energy_cost") or 0) + (out.get("material_so_far") or 0), 4)
     if mat and frac and frac >= LIVE_COST_MIN_FRACTION and out.get("energy_cost") is not None:
         out["projected"] = round(mat["cost"] + out["energy_cost"] / frac, 4)
-    last = _live_last_of(job, tid)
+    last = _live_last_of(job, tid, p)
     if last:
         out["last_of_model"] = last
     job["live_cost"] = out
@@ -2273,23 +2563,28 @@ def _cloud_get_client():
 
 
 def cloud_sync_once() -> int:
-    """One pass: fetch recent tasks and enrich the matching print rows."""
+    """One pass: fetch each printer's recent tasks and enrich the matching
+    print rows. One account, asked once per printer - the task list is per
+    device, and a printer not set up yet has no serial to ask about."""
     from bambu_cloud import CloudError
     c = _cloud_get_client()
-    serial = CFG.get("serial")
-    try:
-        tasks = c.get_tasks(serial=serial, limit=20)
-    except CloudError as e:
-        if "401" not in str(e) and "403" not in str(e):
-            raise
-        res = c.login(CLOUD_CFG.get("email"), CLOUD_CFG.get("password"))
-        if not c.token:
-            raise CloudError(
-                f"re-login needs a verification code or 2FA - run setup_cloud.py "
-                f"again (loginType={res.get('loginType')})") from None
-        print("[cloud] re-authenticated")
-        tasks = c.get_tasks(serial=serial, limit=20)
-    return sum(1 for t in tasks if _apply_cloud_task(t))
+    serials = [p.serial for p in PRINTERS.values() if p.serial] or [CFG.get("serial")]
+    n = 0
+    for serial in serials:
+        try:
+            tasks = c.get_tasks(serial=serial, limit=20)
+        except CloudError as e:
+            if "401" not in str(e) and "403" not in str(e):
+                raise
+            res = c.login(CLOUD_CFG.get("email"), CLOUD_CFG.get("password"))
+            if not c.token:
+                raise CloudError(
+                    f"re-login needs a verification code or 2FA - run setup_cloud.py "
+                    f"again (loginType={res.get('loginType')})") from None
+            print("[cloud] re-authenticated")
+            tasks = c.get_tasks(serial=serial, limit=20)
+        n += sum(1 for t in tasks if _apply_cloud_task(t))
+    return n
 
 
 def cloud_worker():
@@ -2319,10 +2614,21 @@ def cloud_worker():
             time.sleep(45)   # give the cloud a moment to register the finished job
 
 
-def _build_client():
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-    client.username_pw_set("bblp", CFG.get("access_code") or "")
-    client.tls_set(cert_reqs=ssl.CERT_NONE, tls_version=ssl.PROTOCOL_TLS)
+def _build_client(p=None):
+    p = _printer(p)
+    # the Printer rides along as userdata, so the callbacks know whose report
+    # they are reading
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, userdata=p)
+    client.username_pw_set("bblp", p.access_code)
+    if p.tls12_only:
+        # this firmware never answers a TLS 1.3 hello (printers.TLS12_ONLY)
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        client.tls_set_context(ctx)
+    else:
+        client.tls_set(cert_reqs=ssl.CERT_NONE, tls_version=ssl.PROTOCOL_TLS)
     client.tls_insecure_set(True)
     client.on_connect = on_connect
     client.on_message = on_message
@@ -2331,37 +2637,68 @@ def _build_client():
     return client
 
 
-def mqtt_worker():
-    """Supervises the printer connection. Parks entirely while mode is 'off',
+def mqtt_worker(p=None):
+    """Supervises one printer's connection. Parks entirely while mode is 'off',
     so nothing is connected, polled or processed - the app goes fully idle."""
-    global _mqtt_client
+    p = _printer(p)
+    tag = f"[mqtt:{p.id}]"
     while True:
         _mqtt_enabled.wait()  # blocks (no CPU) while the stream is switched off
-        ip = CFG.get("ip")
+        if p.id not in PRINTERS:
+            print(f"{tag} printer removed; connection closed for good")
+            return
+        ip = p.ip
         if not ip:
-            print("[mqtt] no printer address set - Settings > Printer")
+            print(f"{tag} no printer address set - Settings > {p.name}")
             time.sleep(30)
             continue
-        client = _build_client()
+        client = _build_client(p)
         try:
             client.connect(ip, 8883, keepalive=60)
             client.loop_start()
-            _mqtt_client = client
-            print("[mqtt] stream started")
-            while _mqtt_enabled.is_set():
+            p.mqtt_client = client
+            print(f"{tag} stream started")
+            while _mqtt_enabled.is_set() and p.id in PRINTERS:
                 time.sleep(1)
         except Exception as e:  # network blip -> retry
-            print(f"[mqtt] error: {e}; retrying in 5s")
+            print(f"{tag} error: {e}; retrying in 5s")
             time.sleep(5)
         finally:
-            _mqtt_client = None
+            p.mqtt_client = None
             try:
                 client.loop_stop()
                 client.disconnect()
             except Exception:
                 pass
             if not _mqtt_enabled.is_set():
-                print("[mqtt] stream stopped (recording off)")
+                print(f"{tag} stream stopped (recording off)")
+
+
+# ---- starting a printer's threads ----------------------------------------------
+# Only once the app is serving: imported by a test, nothing may dial out.
+_SERVING = False
+
+
+def _ensure_workers(p) -> list:
+    """Start whatever this printer needs and is not yet running: its MQTT
+    connection once it is set up, its plug once one is switched on. Returns
+    the jobs it started. So a printer or plug set up on the Settings page
+    works there and then, without a restart; changing one that already runs
+    (another address, another plug) still needs one, and the page says so."""
+    if not _SERVING:
+        return []
+    started = []
+    wanted = {"mqtt": (mqtt_worker, p.primary or p.configured),
+              "power": (power_worker, bool(p.power_cfg.get("enabled")))}
+    for job, (target, want) in wanted.items():
+        t = p.threads.get(job)
+        if not want or (t is not None and t.is_alive()):
+            continue
+        t = threading.Thread(target=target, args=(p,), daemon=True, name=f"{job}-{p.id}")
+        p.threads[job] = t
+        t.start()
+        started.append(job)
+    return started
 
 
 # ---- Flask -----------------------------------------------------------------
@@ -2398,16 +2735,94 @@ def api_version():
     return jsonify({"dashboard": ts})
 
 
+def _req_printer(data: dict | None = None):
+    """The printer a request is about: ?printer=<id>, or "printer" in its JSON
+    body; the first printer when it names none. None for an id that does not
+    exist - which the caller answers with _no_printer()."""
+    pid = request.args.get("printer")
+    if pid in (None, "") and isinstance(data, dict):
+        pid = data.get("printer")
+    if pid in (None, ""):
+        return PRIMARY
+    return PRINTERS.get(str(pid))
+
+
+def _no_printer():
+    return jsonify({"ok": False, "error": "no such printer"}), 404
+
+
 @app.route("/api/state")
 def api_state():
-    with _state_lock:
-        return jsonify(dict(_state))
+    p = _req_printer()
+    if p is None:
+        return _no_printer()
+    with p.state_lock:
+        return jsonify(dict(p.state))
 
 
 @app.route("/api/history")
 def api_history():
+    p = _req_printer()
+    if p is None:
+        return _no_printer()
     hours = float(request.args.get("hours", 6))
-    return jsonify(store.history(hours=hours))
+    return jsonify(store.history(hours=hours, printer_id=p.id))
+
+
+@app.route("/api/printers")
+def api_printers():
+    """Which printers there are, and what each is doing - the rail's list."""
+    return jsonify({"printers": [p.summary() for p in PRINTERS.values()],
+                    "primary": printers_mod.PRIMARY})
+
+
+@app.route("/api/printers/add", methods=["POST"])
+def api_printer_add():
+    """Add a printer. Only its name and model are needed now: the address, the
+    serial and the access code can be filled in when it arrives, and until
+    then it sits in the list without trying to connect to anything. Saving
+    those starts its connection (_ensure_workers) - no restart."""
+    data = request.get_json(force=True, silent=True) or {}
+    name = str(data.get("name") or "").strip()[:40]
+    model = str(data.get("model") or "").strip()[:20]
+    if not model:
+        return jsonify({"ok": False, "error": "which model is it?"}), 400
+    ids = list(PRINTERS)
+    pid = printers_mod.next_id(ids)
+    pre = settings_schema.printer_prefix(pid)
+    try:
+        CONFIG.set_many({pre + "model": model, pre + "name": name or model})
+        CONFIG.set("printers", ids + [pid])
+    except Exception as e:
+        print(f"[printers] add failed: {e}")
+        return jsonify({"ok": False, "error": str(e)[:300]}), 500
+    _sync_printers()
+    print(f"[printers] added {pid}: {name or model} ({model})")
+    # nothing to connect to yet: its connection starts when its address,
+    # serial and access code are saved
+    return jsonify({"ok": True, "id": pid, "restart_needed": False,
+                    "printers": [p.summary() for p in PRINTERS.values()]})
+
+
+@app.route("/api/printers/remove", methods=["POST"])
+def api_printer_remove():
+    """Take a printer off the list. Its prints stay in the history under its
+    id, and its settings stay stored, so adding it back is not starting over.
+    The first printer cannot be removed: everything recorded before there was
+    a second one is its."""
+    data = request.get_json(force=True, silent=True) or {}
+    pid = str(data.get("id") or "")
+    if pid == printers_mod.PRIMARY:
+        return jsonify({"ok": False, "error": "the first printer cannot be removed"}), 400
+    if pid not in PRINTERS:
+        return _no_printer()
+    try:
+        CONFIG.set("printers", [p for p in PRINTERS if p != pid])
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)[:300]}), 500
+    _sync_printers()
+    print(f"[printers] removed {pid}")
+    return jsonify({"ok": True, "printers": [p.summary() for p in PRINTERS.values()]})
 
 
 def _slice_block(row: dict, full: bool = False):
@@ -2433,7 +2848,7 @@ def _slice_block(row: dict, full: bool = False):
 
 # Listing the drive means opening a connection to the printer, so the answer is
 # held briefly: switching to the view and back should not dial the printer twice.
-_drive_cache = {"at": 0.0, "data": None}
+_drive_cache = PRIMARY.drive_cache      # per printer; this is the first's
 DRIVE_TTL = 30.0
 
 
@@ -2449,7 +2864,7 @@ def _print_of(row: dict) -> str:
             or row.get("design_title") or row.get("name") or "")
 
 
-def _name_prints(files: list[dict]) -> None:
+def _name_prints(files: list[dict], printer_id: str | None = None) -> None:
     """Tie each sliced file on the drive back to the print it made, so the
     listing is about the workshop rather than about a filesystem.
 
@@ -2464,7 +2879,8 @@ def _name_prints(files: list[dict]) -> None:
     """
     exact: dict = {}
     loose: dict = {}
-    for r in store.recent_prints(limit=200):     # newest first
+    # only this printer's prints: a file on its drive was printed by it
+    for r in store.recent_prints(limit=200, printer_id=printer_id):     # newest first
         if not r.get("name"):
             continue
         block = _slice_block(r) or {}
@@ -2507,20 +2923,28 @@ def api_storage():
       * what is on it - from FTP, on demand.
     Either half can be missing without the other going with it.
     """
-    with _state_lock:
-        storage = dict((_state.get("storage") or {}))
+    p = _req_printer()
+    if p is None:
+        return _no_printer()
+    _drive_cache = p.drive_cache
+    with p.state_lock:
+        storage = dict((p.state.get("storage") or {}))
     out = {"storage": storage, "files": None, "error": None,
-           "listed_bytes": 0, "truncated": False, "at": 0.0}
+           "listed_bytes": 0, "truncated": False, "at": 0.0, "printer": p.id}
 
     if request.args.get("refresh"):
         _drive_cache["at"] = 0.0
     fresh = _drive_cache["data"] if (
         time.time() - _drive_cache["at"] < DRIVE_TTL) else None
+    if fresh is None and not p.primary and not p.ip:
+        fresh = {"files": [], "truncated": False, "at": time.time(),
+                 "error": f"{p.name} is not set up yet - Settings > {p.name}"}
     if fresh is None:
         try:
             ftp = gcode_meta.connect(
-                CFG.get("ip"), CFG.get("access_code"),
-                timeout=float(SLICER_CFG.get("timeout_sec", 20) or 20))
+                p.ip, p.access_code,
+                timeout=float(SLICER_CFG.get("timeout_sec", 20) or 20),
+                tls12=p.tls12_only)
             try:
                 files, truncated = gcode_meta.list_drive(ftp)
             finally:
@@ -2536,7 +2960,7 @@ def api_storage():
         _drive_cache.update(at=time.time(), data=fresh)
 
     files = [dict(f) for f in fresh["files"]]
-    _name_prints(files)
+    _name_prints(files, p.id)
     out.update(files=files, truncated=fresh["truncated"], error=fresh["error"],
                at=fresh["at"],
                listed_bytes=sum(f["size"] for f in files),
@@ -2601,8 +3025,13 @@ def api_prints():
         offset = int(request.args.get("offset", 0))
     except (TypeError, ValueError):
         limit, offset = 60, 0
-    rows = store.recent_prints(limit=limit, offset=offset)
+    # ?printer=<id> narrows the history to one printer; without it, all of them
+    pid = request.args.get("printer") or None
+    names = _printer_names()
+    rows = store.recent_prints(limit=limit, offset=offset, printer_id=pid)
     for r in rows:
+        r["printer_id"] = r.get("printer_id") or printers_mod.PRIMARY
+        r["printer_name"] = _printer_label(r["printer_id"], names)
         r["slice"] = _slice_block(r)
         r.pop("slice_json", None)      # the page reads `slice`, not the raw JSON
         # total is derived, never stored, so it can't go stale when either half
@@ -2620,12 +3049,14 @@ def api_prints():
                 r["filament_detail"] = None
     cost = _cost_block()
     return jsonify({"currency": cost["currency"], "prints": rows,
-                    "offset": max(0, offset), "total": store.count_prints()})
+                    "offset": max(0, offset), "total": store.count_prints(printer_id=pid),
+                    "printer": pid,
+                    "printers": [{"id": k, "name": v} for k, v in names.items()]})
 
 
 @app.route("/api/stats")
 def api_stats():
-    return jsonify(_stats_block())
+    return jsonify(_stats_block(request.args.get("printer") or None))
 
 
 @app.route("/api/filaments")
@@ -3012,12 +3443,15 @@ def _ams_grams_left(fkey: str):
     """What the AMS says is left on this spool right now, in grams.
 
     None when the spool is not loaded, or has no tag: a third-party tray reports
-    -1 and an external spool 0, and neither means empty.
+    -1 and an external spool 0, and neither means empty. Asks every printer's
+    AMS - the spool may be in either.
     """
-    with _state_lock:
-        ams = json.loads(json.dumps(_state.get("ams") or {}))
-    groups = [u.get("trays") or [] for u in (ams.get("units") or [])]
-    groups.append(ams.get("external") or [])
+    groups = []
+    for p in PRINTERS.values():
+        with p.state_lock:
+            ams = json.loads(json.dumps(p.state.get("ams") or {}))
+        groups += [u.get("trays") or [] for u in (ams.get("units") or [])]
+        groups.append(ams.get("external") or [])
     for trays in groups:
         for tr in trays:
             if not tr.get("type"):
@@ -3228,8 +3662,25 @@ def _settings_payload() -> dict:
     a password that is merely masked in the browser has still been handed to
     anyone who can reach the page.
     """
+    # The printer and its plug are per printer: an overview of all of them
+    # first ("Printers", drawn by the page from `printers`), then one tab per
+    # printer, named after it and holding both its own settings and its plug's.
+    specs = [s for s in settings_schema.SCHEMA
+             if s["group"] not in settings_schema.PRINTER_GROUPS]
+    # the plugs' shared account is drawn on the overview, beside the plugs
+    groups = [g for g in settings_schema.GROUPS
+              if g not in settings_schema.PRINTER_GROUPS and g != settings_schema.ACCOUNT_GROUP]
+    labels, tabs = {}, []
+    for p in PRINTERS.values():
+        tab = f"printer:{p.id}"
+        tabs.append(tab)
+        labels[tab] = p.name
+        for spec in settings_schema.PRINTER_SPECS:
+            specs.append(dict(settings_schema.printer_spec(spec, p.id), group=tab))
+    groups = ["Printers"] + tabs + groups
+
     out = []
-    for spec in settings_schema.SCHEMA:
+    for spec in specs:
         path = spec["path"]
         item = {k: v for k, v in spec.items() if k != "help"}
         item["help"] = spec.get("help")
@@ -3246,8 +3697,9 @@ def _settings_payload() -> dict:
             # showed it empty would be saying the opposite of what the app does
             item["value"] = CONFIG.get(path, spec.get("default"))
         out.append(item)
-    return {"groups": settings_schema.GROUPS, "settings": out,
-            "connection": bootstrap.redacted()}
+    return {"groups": groups, "group_labels": labels, "settings": out,
+            "printers": [p.summary() for p in PRINTERS.values()],
+            "connection": bootstrap.redacted(), "boot": BOOT}
 
 
 @app.route("/api/backup")
@@ -3260,6 +3712,7 @@ def api_backup():
     """
     secrets = request.args.get("secrets") in ("1", "true", "yes")
     images = request.args.get("images") not in ("0", "false", "no")
+    store.flush_telemetry()     # the queued samples belong in the file too
     data = backup.export(store, include_secrets=secrets, include_images=images)
     name = f"bambuforge-{datetime.now().strftime('%Y%m%d-%H%M')}.json"
     body = json.dumps(data, indent=1, ensure_ascii=False, default=str)
@@ -3330,17 +3783,23 @@ def api_diag():
     per_min = {k: round(v / up * 60, 1) for k, v in sorted(counts.items())}
     writes = {k: v for k, v in counts.items()
               if k.split()[0] in ("INSERT", "UPDATE", "DELETE", "REPLACE")}
+    frames = sum(p.frames["n"] for p in PRINTERS.values())
     return jsonify({
         "uptime_sec": round(up, 1),
         "recording_mode": _rec_mode,
-        "recording_active": _state.get("recording_active"),
-        "mqtt_frames": _frames["n"],
-        "mqtt_frames_per_min": round(_frames["n"] / up * 60, 1),
+        "recording_active": any(p.state.get("recording_active") for p in PRINTERS.values()),
+        "mqtt_frames": frames,
+        "mqtt_frames_per_min": round(frames / up * 60, 1),
+        "printers": {p.id: {"frames": p.frames["n"],
+                            "connected": bool(p.state.get("connected"))}
+                     for p in PRINTERS.values()},
         "statements": counts,
         "statements_per_min": per_min,
         "writes_total": sum(writes.values()),
         "writes_per_min": round(sum(writes.values()) / up * 60, 1),
         "sample_interval_sec": SAMPLE_INTERVAL(),
+        "flush_interval_sec": store.flush_sec,
+        "pending_samples": store.pending_samples(),
         "backend": STORE_CFG.get("backend"),
     })
 
@@ -3348,6 +3807,41 @@ def api_diag():
 @app.route("/api/settings")
 def api_settings():
     return jsonify(_settings_payload())
+
+
+# Which run of the process this is. A restart keeps the PID (exec), so the page
+# watches this instead to tell the new process from the old one.
+BOOT = f"{time.time():.3f}"
+
+
+@app.route("/api/restart", methods=["POST"])
+def api_restart():
+    """Restart the app in place, for the settings that only take effect on start.
+
+    Answers first and restarts half a second later, so the page gets its reply
+    and then watches /api/settings until a different `boot` comes back. The
+    camera relay is stopped on the way out - exec would leave it running and the
+    new process would find its ports taken. A print in progress is not touched:
+    the printer prints on its own, and the app picks the job back up on start.
+    """
+    if not _SERVING:
+        # imported by a test, or the wizard: there is no app process to replace
+        return jsonify({"ok": False, "error": "the app is not serving"}), 409
+    if os.name == "nt":
+        # no real exec on Windows: the new process starts beside the old one,
+        # which keeps the port - restart it from the console instead
+        return jsonify({"ok": False, "error": "not on Windows - restart it from the console"}), 501
+
+    def _later():
+        time.sleep(0.5)
+        try:
+            _stop_go2rtc()
+        except Exception as e:
+            print(f"[web] stopping go2rtc before the restart failed: {e}")
+        bootstrap.restart("[web] restarting, as asked on the Settings page")
+
+    threading.Thread(target=_later, daemon=True).start()
+    return jsonify({"ok": True, "boot": BOOT})
 
 
 @app.route("/api/settings", methods=["POST"])
@@ -3362,7 +3856,7 @@ def api_settings_save():
     # validate the whole batch first
     clean, clear = {}, []
     for path, value in changes.items():
-        spec = settings_schema.BY_PATH.get(path)
+        spec = settings_schema.spec_for(path)
         if spec is None:
             return jsonify({"ok": False, "error": f"{path} is not an editable setting"}), 400
         # a secret left blank means "leave it alone", never "set it to empty" -
@@ -3379,6 +3873,11 @@ def api_settings_save():
     if not clean and not clear:
         return jsonify({"ok": False, "error": "nothing to change"}), 400
 
+    # which connections were running before this save: only a change to one of
+    # those needs a restart; anything else is started below, or has nothing
+    # to start yet and starts once it does
+    was_running = {pr.id: {j for j, t in pr.threads.items() if t.is_alive()}
+                   for pr in PRINTERS.values()}
     try:
         for path, value in clean.items():
             CONFIG.set(path, value)
@@ -3398,35 +3897,66 @@ def api_settings_save():
         _slicer_tries.clear()
         _slicer_kick.set()
     touched = sorted(set(list(clean) + clear))
-    restart = sorted(p for p in touched if not settings_schema.BY_PATH[p]["live"])
+    restart = sorted(p for p in touched if not settings_schema.spec_for(p)["live"])
+    # A printer or plug set up just now is started just now. What that start
+    # takes care of needs no restart - only a change to one already running does.
+    started = {}
+    for pr in PRINTERS.values():
+        jobs = _ensure_workers(pr)
+        if jobs:
+            started[pr.id] = jobs
+            print(f"[config] {pr.name}: started {', '.join(jobs)}")
+
+    def _covered(path):
+        if not _SERVING:
+            return False
+        if path in ("power.email", "power.password"):
+            # the shared account: only a plug already running has read it
+            return not any("power" in jobs for jobs in was_running.values())
+        pid, rest = settings_schema.split_printer_path(path)
+        job = ("mqtt" if rest in ("ip", "serial", "access_code", "model")
+               else "power" if rest.startswith("power.") else None)
+        return bool(pid and job and job not in was_running.get(pid, set()))
+    restart = [x for x in restart if not _covered(x)]
     for p in touched:
-        shown = "(secret)" if p in settings_schema.SECRETS else CONFIG.get(p)
+        shown = "(secret)" if settings_schema.is_secret(p) else CONFIG.get(p)
         print(f"[config] {p} = {shown}")
-    return jsonify({"ok": True, "saved": touched, "restart_needed": restart})
+    return jsonify({"ok": True, "saved": touched, "restart_needed": restart,
+                    "started": started})
 
 
 @app.route("/api/maintenance")
 def api_maintenance():
-    return jsonify(_maintenance_block())
+    p = _req_printer()
+    if p is None:
+        return _no_printer()
+    return jsonify(_maintenance_block(p))
 
 
 @app.route("/api/maintenance/reset", methods=["POST"])
 def api_maintenance_reset():
     data = request.get_json(force=True, silent=True) or {}
+    p = _req_printer(data)
+    if p is None:
+        return _no_printer()
     key = data.get("key")
     if key not in MAINT_KEYS:
         return jsonify({"ok": False, "error": "unknown task"}), 400
-    # stamp this task as just-done at the current cumulative print hours
-    store.set_setting(f"maint_reset_{key}", _recorded_print_hours())
-    return jsonify({"ok": True, **_maintenance_block()})
+    # stamp this task as just-done at this printer's cumulative print hours
+    store.set_setting(p.skey(f"maint_reset_{key}"), _recorded_print_hours(p))
+    return jsonify({"ok": True, **_maintenance_block(p)})
 
 
 @app.route("/api/maintenance/config", methods=["POST"])
 def api_maintenance_config():
     data = request.get_json(force=True, silent=True) or {}
+    p = _req_printer(data)
+    if p is None:
+        return _no_printer()
     if "offset_hours" in data:
         try:
-            store.set_setting("maint_offset_hours", max(0.0, float(data["offset_hours"])))
+            store.set_setting(p.skey("maint_offset_hours"),
+                              max(0.0, float(data["offset_hours"])))
         except (TypeError, ValueError):
             return jsonify({"ok": False, "error": "bad offset"}), 400
     key = data.get("key")
@@ -3434,10 +3964,11 @@ def api_maintenance_config():
         if key not in MAINT_KEYS:
             return jsonify({"ok": False, "error": "unknown task"}), 400
         try:
-            store.set_setting(f"maint_interval_{key}", max(1.0, float(data.get("interval_hours"))))
+            store.set_setting(p.skey(f"maint_interval_{key}"),
+                              max(1.0, float(data.get("interval_hours"))))
         except (TypeError, ValueError):
             return jsonify({"ok": False, "error": "bad interval"}), 400
-    return jsonify({"ok": True, **_maintenance_block()})
+    return jsonify({"ok": True, **_maintenance_block(p)})
 
 
 @app.route("/api/cloud/refresh", methods=["POST"])
@@ -3486,10 +4017,12 @@ def _mw_level(gap: float | None) -> str | None:
     return "same" if gap <= MW_SAME else ("close" if gap <= MW_CLOSE else None)
 
 
-def _mw_trays() -> list[dict]:
-    """What is loaded right now, named the way the AMS card names it."""
-    with _state_lock:
-        ams = json.loads(json.dumps(_state.get("ams") or {}))
+def _mw_trays(p=None) -> list[dict]:
+    """What is loaded in one printer right now, named the way the AMS card
+    names it."""
+    p = _printer(p)
+    with p.state_lock:
+        ams = json.loads(json.dumps(p.state.get("ams") or {}))
     units = ams.get("units") or []
     out = []
     for ui, u in enumerate(units):
@@ -3679,15 +4212,20 @@ def api_mw_creator(uid: int):
 
 @app.route("/api/mw/design/<int:did>")
 def api_mw_design(did: int):
+    # matched against the printer chosen on the page: its model picks the
+    # profile figures, its AMS says what is loaded
+    printer = _req_printer()
+    if printer is None:
+        return _no_printer()
     try:
-        d = makerworld.design(did, printer=CFG.get("model") or None)
+        d = makerworld.design(did, printer=printer.model or None)
     except makerworld.MWError as e:
         return _mw_fail(e)
-    trays, shelf = _mw_trays(), _mw_shelf()
+    trays, shelf = _mw_trays(printer), _mw_shelf()
     # with the printer offline the AMS is unknown, not empty - the page must
     # not report every colour as missing because of that
-    with _state_lock:
-        d["ams_known"] = bool((_state.get("ams") or {}).get("units"))
+    with printer.state_lock:
+        d["ams_known"] = bool((printer.state.get("ams") or {}).get("units"))
     for p in d["profiles"]:
         p["filaments"] = _mw_match(p["filaments"], trays, shelf)
         p["all_loaded"] = bool(p["filaments"]) and all(f.get("ams") for f in p["filaments"])
@@ -3697,7 +4235,8 @@ def api_mw_design(did: int):
     except Exception:
         mine = []
     d["printed_here"] = len(mine)
-    d["printer_model"] = CFG.get("model") or None
+    d["printer_model"] = printer.model or None
+    d["printer_name"] = printer.name
     return jsonify({"ok": True, "design": d})
 
 
@@ -3856,9 +4395,10 @@ def api_print_label():
     if not job_id:
         return jsonify({"ok": False, "error": "missing job_id"}), 400
     ok = store.set_print_label(job_id, label)
-    # if this is the print currently on screen, reflect the rename right away
-    if job_id == _print_row.get("job_id"):
-        _print_row.setdefault("stored", {})["label"] = label or None
+    # if this is a print currently on screen, reflect the rename right away
+    watcher = _printer_of_job(job_id)
+    if watcher is not None:
+        watcher.print_row.setdefault("stored", {})["label"] = label or None
     return jsonify({"ok": ok, "job_id": job_id, "label": label or None})
 
 
@@ -3881,9 +4421,7 @@ def api_print_finish():
     row = store.get_print(job_id)
     if not row:
         return jsonify({"ok": False, "error": "no such print"}), 404
-    with _state_lock:
-        live = dict(_state.get("job") or {})
-    if str(live.get("task_id") or "") == job_id and live.get("state") in ACTIVE_STATES:
+    if _live_on_printer(job_id):
         return jsonify({"ok": False, "error": "print is still running"}), 409
     if not row.get("started_at"):
         return jsonify({"ok": False, "error": "print has no start time"}), 400
@@ -3907,13 +4445,14 @@ def api_print_error():
         return jsonify({"ok": False, "error": "missing job_id"}), 400
     was = (store.get_print(job_id) or {}).get("error_code")
     ok = store.update_print_fields(job_id, error_code=code or None)
-    if job_id == _print_row.get("job_id"):
-        _print_row.setdefault("stored", {})["error_code"] = code or None
+    watcher = _printer_of_job(job_id)
+    if watcher is not None:
+        watcher.print_row.setdefault("stored", {})["error_code"] = code or None
         # Suppress the code just rejected, not whatever the printer happens to
         # be showing - otherwise the next tick writes it straight back and the
         # clear looks broken.
         if not code:
-            _print_row["stale_err"] = was or _error_code(dict(_state))
+            watcher.print_row["stale_err"] = was or _error_code(dict(watcher.state))
     return jsonify({"ok": ok, "job_id": job_id, "code": code or None})
 
 
@@ -3935,9 +4474,10 @@ def api_print_group():
     except Exception as e:
         print(f"[prints] group failed: {e}")
         return jsonify({"ok": False, "error": str(e)[:300]}), 500
-    # keep the live tile in step if the running print was part of it
-    if _print_row.get("job_id") in jobs:
-        _print_row.setdefault("stored", {})["pgroup"] = name or None
+    # keep the live tiles in step if a running print was part of it
+    for p in PRINTERS.values():
+        if p.print_row.get("job_id") in jobs:
+            p.print_row.setdefault("stored", {})["pgroup"] = name or None
     return jsonify({"ok": True, "updated": n, "name": name or None})
 
 
@@ -3950,14 +4490,13 @@ def api_print_delete():
     job_id = (data.get("job_id") or "").strip()
     if not job_id:
         return jsonify({"ok": False, "error": "missing job_id"}), 400
-    with _state_lock:
-        live = dict(_state.get("job") or {})
-    if str(live.get("task_id") or "") == job_id and live.get("state") in ACTIVE_STATES:
+    if _live_on_printer(job_id):
         return jsonify({"ok": False, "error": "print is still running"}), 409
     ok = store.delete_print(job_id)
     # Only the job still being reported can be written back - see _deleted_jobs
-    if job_id == _print_row.get("job_id"):
-        _deleted_jobs.add(job_id)
+    watcher = _printer_of_job(job_id)
+    if watcher is not None:
+        watcher.deleted_jobs.add(job_id)
     return jsonify({"ok": ok, "job_id": job_id})
 
 
@@ -3966,7 +4505,10 @@ def api_raw():
     """The complete last report from the printer - everything it exposes.
     `covered` lists the keys the app consumes, so the dashboard can highlight
     which parts of the raw payload are already surfaced and which are untapped."""
-    return jsonify({"data": _last_raw["data"] or {}, "covered": COVERED_RAW_KEYS})
+    p = _req_printer()
+    if p is None:
+        return _no_printer()
+    return jsonify({"data": p.last_raw["data"] or {}, "covered": COVERED_RAW_KEYS})
 
 
 @app.route("/api/recording", methods=["POST"])
@@ -3986,16 +4528,20 @@ def api_recording():
         _mqtt_enabled.clear()
     else:
         _mqtt_enabled.set()
-    with _state_lock:
-        cur = dict(_state)
-    cur["recording_mode"] = mode
-    cur["recording_active"] = _should_record(cur)
-    cur["stream_enabled"] = mode != "off"
-    if mode == "off":
-        cur["connected"] = False
-    _publish_state(cur)
-    return jsonify({"ok": True, "mode": mode, "active": cur["recording_active"],
-                    "stream": cur["stream_enabled"]})
+    # one mode for the workshop: every printer's tile shows it at once
+    active = False
+    for p in PRINTERS.values():
+        with p.state_lock:
+            cur = dict(p.state)
+        cur["recording_mode"] = mode
+        cur["recording_active"] = _should_record(cur, p)
+        active = active or cur["recording_active"]
+        cur["stream_enabled"] = mode != "off"
+        if mode == "off":
+            cur["connected"] = False
+        _publish_state(cur, p)
+    return jsonify({"ok": True, "mode": mode, "active": active,
+                    "stream": mode != "off"})
 
 
 _SPEED_PARAMS = {"1", "2", "3", "4"}                 # Silent / Standard / Sport / Ludicrous
@@ -4007,6 +4553,9 @@ def api_print_control():
     """Print-flow controls over the local MQTT request topic. Strict allowlist -
     never a free-form gcode passthrough - so the command surface stays tight."""
     data = request.get_json(force=True, silent=True) or {}
+    printer = _req_printer(data)
+    if printer is None:
+        return _no_printer()
     action = data.get("action")
     if action in ("pause", "resume", "stop"):
         cmd = {"print": {"sequence_id": "0", "command": action}}
@@ -4043,11 +4592,11 @@ def api_print_control():
         cmd = {"print": {"sequence_id": "0", "command": "gcode_line", "param": f"{mcode} S{val}"}}
     else:
         return jsonify({"ok": False, "error": "unknown action"}), 400
-    client = _mqtt_client
+    client = printer.mqtt_client
     if client is None:
         return jsonify({"ok": False, "error": "printer not connected"}), 409
     try:
-        client.publish(REQUEST_TOPIC, json.dumps(cmd))
+        client.publish(printer.request_topic, json.dumps(cmd))
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)[:120]}), 500
     return jsonify({"ok": True})
@@ -4103,13 +4652,16 @@ def api_ams_filament():
                         "command (HMS 0500_0500_0001_0007). Set "
                         "filament.allow_slot_assign to try anyway."}), 403
     data = request.get_json(force=True, silent=True) or {}
+    printer = _req_printer(data)
+    if printer is None:
+        return _no_printer()
     try:
         slot = int(data.get("slot"))
     except (TypeError, ValueError):
         return jsonify({"ok": False, "error": "slot must be a number"}), 400
 
-    with _state_lock:
-        ams = json.loads(json.dumps(_state.get("ams") or {}))
+    with printer.state_lock:
+        ams = json.loads(json.dumps(printer.state.get("ams") or {}))
     units = ams.get("units") or []
     tray = unit_id = None
     for u in units:
@@ -4159,11 +4711,11 @@ def api_ams_filament():
         "nozzle_temp_min": lo, "nozzle_temp_max": hi,
         "setting_id": "",
     }}
-    client = _mqtt_client
+    client = printer.mqtt_client
     if client is None:
         return jsonify({"ok": False, "error": "printer not connected"}), 409
     try:
-        client.publish(REQUEST_TOPIC, json.dumps(cmd))
+        client.publish(printer.request_topic, json.dumps(cmd))
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)[:120]}), 500
     # logged in full: this is the one command whose acceptance by the X2D has
@@ -4180,10 +4732,13 @@ def api_led():
     """Turn the chamber LED on or off via the printer's request topic.
     Needs a live MQTT connection (recording mode must not be 'off')."""
     data = request.get_json(force=True, silent=True) or {}
+    printer = _req_printer(data)
+    if printer is None:
+        return _no_printer()
     mode = data.get("mode")
     if mode not in ("on", "off"):
         return jsonify({"ok": False, "error": "mode must be on|off"}), 400
-    client = _mqtt_client
+    client = printer.mqtt_client
     if client is None:
         return jsonify({"ok": False, "error": "printer not connected"}), 409
     cmd = json.dumps({"system": {
@@ -4193,17 +4748,17 @@ def api_led():
         "loop_times": 0, "interval_time": 0,
     }})
     try:
-        client.publish(REQUEST_TOPIC, cmd)
+        client.publish(printer.request_topic, cmd)
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     # Optimistically reflect the new state so the button flips immediately;
     # the printer's next report confirms it.
-    with _state_lock:
-        cur = dict(_state)
+    with printer.state_lock:
+        cur = dict(printer.state)
     lights = dict(cur.get("lights") or {})
     lights[data.get("node", "chamber_light")] = mode
     cur["lights"] = lights
-    _publish_state(cur)
+    _publish_state(cur, printer)
     return jsonify({"ok": True, "mode": mode})
 
 
@@ -4211,11 +4766,14 @@ def api_led():
 def api_camera():
     """Camera config the frontend needs to decide whether to show the Live view
     tab and how to reach the go2rtc relay. No secrets - the RTSPS URL/access code
-    stays server-side in go2rtc.yaml."""
+    stays server-side in go2rtc.yaml. `streams` names each printer's stream;
+    `src` is the first one's, for a page that only knows about one."""
+    streams = {p.id: _camera_stream(p) for p in _camera_printers()}
     return jsonify({
         "enabled": bool(CAM_CFG.get("enabled")),
         "api_port": int(CAM_CFG.get("api_port", 1984)),
         "src": CAM_CFG.get("src", "bambu"),
+        "streams": streams,
     })
 
 
@@ -4232,11 +4790,13 @@ def api_hms_ack():
     else:
         store.unack_hms(code, ts)
         _acked.discard((code, ts))
-    # re-annotate current state and push so every open dashboard updates at once
-    with _state_lock:
-        cur = dict(_state)
-    _annotate_acks(cur)
-    _publish_state(cur)
+    # re-annotate current state and push so every open dashboard updates at
+    # once - every printer's, since an acknowledgement is keyed by code and time
+    for p in PRINTERS.values():
+        with p.state_lock:
+            cur = dict(p.state)
+        _annotate_acks(cur)
+        _publish_state(cur, p)
     return jsonify({"ok": True})
 
 
@@ -4245,12 +4805,15 @@ def events():
     q: queue.Queue = queue.Queue(maxsize=10)
     with _subs_lock:
         _subscribers.append(q)
-    # send current state immediately on connect
-    with _state_lock:
-        initial = json.dumps(dict(_state))
+    # send every printer's current state immediately on connect
+    initial = []
+    for p in PRINTERS.values():
+        with p.state_lock:
+            initial.append(json.dumps(dict(p.state)))
 
     def stream():
-        yield f"data: {initial}\n\n"
+        for one in initial:
+            yield f"data: {one}\n\n"
         try:
             while True:
                 try:
@@ -4267,17 +4830,32 @@ def events():
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+def _camera_printers() -> list:
+    """The printers whose camera is relayed: set up, and not switched off."""
+    return [p for p in PRINTERS.values()
+            if p.ip and p.access_code and p.cfg.get("live_view", True) is not False]
+
+
+def _camera_stream(p) -> str:
+    """The go2rtc stream name of a printer's camera. The first printer keeps the
+    name it always had, so a bookmark to its stream still works."""
+    return str(CAM_CFG.get("src", "bambu")) if p.primary else p.id
+
+
 def _write_go2rtc_config() -> str:
-    """Generate go2rtc.yaml from the camera settings. The RTSPS access code is
-    injected here from the stored settings so it never has to live in a second
-    file. `#transport=udp` is required - the X2D's LIVE555 camera only feeds RTP
-    over UDP, not TCP-interleaved (go2rtc's default)."""
+    """Generate go2rtc.yaml from the camera settings, one stream per printer.
+    The RTSPS access codes are injected here from the stored settings so they
+    never have to live in a second file. `#transport=udp` is required - the
+    X2D's LIVE555 camera only feeds RTP over UDP, not TCP-interleaved (go2rtc's
+    default)."""
     api_port = int(CAM_CFG.get("api_port", 1984))
     webrtc_port = int(CAM_CFG.get("webrtc_port", 8555))
     rtsp_port = int(CAM_CFG.get("rtsp_port", 322))
-    src = CAM_CFG.get("src", "bambu")
-    url = (f"rtsps://bblp:{CFG.get('access_code') or ''}@{CFG.get('ip') or ''}:{rtsp_port}"
-           f"/streaming/live/1#transport=udp#backchannel=0")
+    lines = []
+    for p in _camera_printers():
+        url = (f"rtsps://bblp:{p.access_code}@{p.ip}:{rtsp_port}"
+               f"/streaming/live/1#transport=udp#backchannel=0")
+        lines.append(f"  {_camera_stream(p)}: {url}\n")
     yaml = (
         "# AUTO-GENERATED by app.py from the stored settings - do not edit.\n"
         "api:\n"
@@ -4287,7 +4865,7 @@ def _write_go2rtc_config() -> str:
         "log:\n"
         "  level: info\n"
         "streams:\n"
-        f"  {src}: {url}\n"
+        + "".join(lines)
     )
     path = os.path.join(HERE, "go2rtc.yaml")
     with open(path, "w", encoding="utf-8") as fh:
@@ -4428,6 +5006,15 @@ def go2rtc_worker():
         wait = min(wait * 2, 120) if quick else 5
 
 
+def _flush_on_exit():
+    try:
+        n = store.flush_telemetry()
+        if n:
+            print(f"[store] wrote {n} queued sample(s) on the way out")
+    except Exception as e:
+        print(f"[store] could not write the queued samples: {e}")
+
+
 def purge_worker():
     keep = float(CFG.get("storage", {}).get("retention_days", 30))
     while True:
@@ -4443,16 +5030,24 @@ def purge_worker():
 if __name__ == "__main__":
     # so a stop takes the relay with it rather than orphaning it
     atexit.register(_stop_go2rtc)
+    # the queued telemetry samples - a stop (SIGTERM -> sys.exit) runs this
+    atexit.register(_flush_on_exit)
     for _sig in (signal.SIGTERM, signal.SIGINT):
         try:
             signal.signal(_sig, lambda *_a: (_stop_go2rtc(), sys.exit(0)))
         except (ValueError, OSError):
             pass          # not the main thread, or a platform without it
 
-    threading.Thread(target=mqtt_worker, daemon=True).start()
+    # one connection, and one plug, per printer. A printer added before it has
+    # an address gets no thread at all - it would only retry an empty host -
+    # and gets one the moment it is set up (_ensure_workers).
+    _SERVING = True
+    for _p in PRINTERS.values():
+        if not (_p.primary or _p.configured):
+            print(f"[mqtt:{_p.id}] {_p.name} is not set up yet - "
+                  f"no connection until its address, serial and access code are in")
+        _ensure_workers(_p)
     threading.Thread(target=purge_worker, daemon=True).start()
-    if PWR_CFG.get("enabled"):
-        threading.Thread(target=power_worker, daemon=True).start()
     if CLOUD_CFG.get("enabled"):
         threading.Thread(target=cloud_worker, daemon=True).start()
     # always started: the setting is read live, so switching it on in Settings
@@ -4460,6 +5055,7 @@ if __name__ == "__main__":
     threading.Thread(target=slicer_worker, daemon=True).start()
     if CAM_CFG.get("enabled"):
         threading.Thread(target=go2rtc_worker, daemon=True).start()
-    print(f"[web] http://localhost:{PORT}  (printer {CFG.get('ip') or 'not set'}, "
-          f"model {CFG.get('model','?')}, storage={STORE_CFG.get('backend')})")
+    print(f"[web] http://localhost:{PORT}  ("
+          + ", ".join(f"{p.name} {p.ip or 'not set'}" for p in PRINTERS.values())
+          + f", storage={STORE_CFG.get('backend')})")
     app.run(host="0.0.0.0", port=PORT, threaded=True)

@@ -155,8 +155,17 @@ def _trays(ams_unit: dict) -> list[dict]:
     return out
 
 
-def parse_report(raw: dict) -> dict:
-    """raw = full JSON from device/<serial>/report. Returns normalized state."""
+def parse_report(raw: dict, single_nozzle: bool = False) -> dict:
+    """raw = full JSON from device/<serial>/report. Returns normalized state.
+
+    `single_nozzle` is the caller's knowledge of the machine, not something a
+    report says. A one-nozzle printer (P2S, P1, A1, X1) may report no extruder
+    array at all - its temperature is in the top-level nozzle_temper - and if
+    it does report one, the X2D's reversed numbering must not be applied to
+    it: its only nozzle would be called "Nozzle 2 (Bowden)". The X2D's top
+    level carries a nozzle_temper too, so the report alone cannot tell the two
+    apart.
+    """
     p = raw.get("print", raw)  # some payloads nest under 'print'
     dev = p.get("device", {})
 
@@ -184,8 +193,25 @@ def parse_report(raw: dict) -> dict:
             # is not on the drive to say.
             "slot_now": _num(ext.get("snow")),
         }
+    # --- one nozzle: the top-level fields, when there is no extruder array ---
+    if single_nozzle and not by_id and p.get("nozzle_temper") is not None:
+        cur = _num(p.get("nozzle_temper"))
+        tgt = _num(p.get("nozzle_target_temper"))
+        if cur is not None and cur > 0xFFFF:        # packed, as on the X2D
+            cur, packed_tgt = _temp_pair(cur)
+            tgt = packed_tgt if tgt is None else tgt
+        by_id[0] = {"id": 0, "temp": cur, "target": tgt,
+                    "type": p.get("nozzle_type"), "diameter": _num(p.get("nozzle_diameter")),
+                    "wear": None, "active": bool(tgt), "slot_now": None}
     # emit in physical order (main nozzle first), labelled as the machine is
     nozzles = []
+    if single_nozzle:
+        for fid, n in sorted(by_id.items()):
+            n["label"], n["role"] = "Nozzle", ""
+            if n.get("diameter") is None:
+                n["diameter"] = _num(p.get("nozzle_diameter"))
+            nozzles.append(n)
+        by_id = {}
     for fid in NOZZLE_DISPLAY_ORDER:
         n = by_id.pop(fid, None)
         if n:
@@ -200,6 +226,9 @@ def parse_report(raw: dict) -> dict:
 
     # --- chamber (heated, X2D) - can be packed the same way once it has a target ---
     chamber_cur, chamber_tgt = _temp_pair((dev.get("ctc", {}).get("info", {}) or {}).get("temp"))
+    if single_nozzle and chamber_cur is None and p.get("chamber_temper") is not None:
+        # an unheated chamber with a sensor reports a plain top-level reading
+        chamber_cur, chamber_tgt = _num(p.get("chamber_temper")), None
 
     # --- AMS ---
     ams_units = []
@@ -394,3 +423,26 @@ if __name__ == "__main__":
     print(f"hms warnings: {[ h['code'] for h in s['hms'] ]}")
     assert len(s['temps']['nozzles']) == 2, "X2D should have 2 nozzles"
     print("OK: dual-nozzle parse verified")
+
+    # A one-nozzle printer (P2S): no extruder array, temperatures at the top
+    # level. Synthetic until a real P2S report is captured into samples/.
+    one = {"print": {"gcode_state": "RUNNING", "nozzle_temper": 218.5,
+                     "nozzle_target_temper": 220, "nozzle_diameter": "0.4",
+                     "nozzle_type": "hardened_steel", "bed_temper": 60,
+                     "bed_target_temper": 60, "chamber_temper": 31}}
+    s1 = parse_report(one, single_nozzle=True)
+    nz = s1["temps"]["nozzles"]
+    assert len(nz) == 1, f"one nozzle expected, got {nz}"
+    assert nz[0]["temp"] == 218.5 and nz[0]["target"] == 220 and nz[0]["active"], nz
+    assert nz[0]["label"] == "Nozzle" and nz[0]["diameter"] == 0.4, nz
+    assert s1["temps"]["chamber"]["cur"] == 31, s1["temps"]["chamber"]
+    # ...and the same report read as an X2D invents no nozzle
+    assert parse_report(one)["temps"]["nozzles"] == [], "the X2D path changed"
+    # a single-nozzle printer that does send an extruder array is not
+    # renamed by the X2D's reversed numbering
+    s2 = parse_report({"print": {"device": {"extruder": {"info": [
+        {"id": 0, "temp": 200}]}}}}, single_nozzle=True)
+    assert [n["label"] for n in s2["temps"]["nozzles"]] == ["Nozzle"], s2["temps"]
+    # and the X2D sample read as an X2D is exactly what it was
+    assert parse_report(raw) == s
+    print("OK: single-nozzle parse verified")

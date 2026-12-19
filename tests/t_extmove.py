@@ -74,12 +74,13 @@ print("not loaded -> nothing is claimed about it")
 
 # --- the ordering is what makes this work, so say so ------------------------
 src = open(os.path.join(SRC_DIR, "app.py"), encoding="utf-8").read()
-i = src.index("groups = [(u.get(\"trays\")")
-window = src[i:i + 400]
+# every printer's trays first, then every printer's external holder
+i = src.index("groups += [(u.get(\"trays\")")
+window = src[i:i + 900]
 assert "setdefault" in window, (
     "the scan assigns instead of setdefault, so whichever entry comes last wins")
 assert window.index("external") > 0, "the external holder is no longer scanned"
-assert src.index('groups.append((ams.get("external")') > i, (
+assert src.index('groups.append((ext_trays, True, pr))') > i, (
     "the external holder is scanned BEFORE the trays, so its stale entry claims "
     "the identity first and the real tray cannot take it back")
 print("trays are scanned before the external holder, and the first claim sticks")

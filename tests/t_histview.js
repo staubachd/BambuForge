@@ -68,6 +68,14 @@ if (/makerworld/.test(h))
                   + "this is exactly how a row showed the PREVIOUS print's model");
 console.log("a self-sliced print produces no link at all");
 
+// --- it names the printer that made it, always - one printer or several -------
+h = detail({...BASE, printer_id: "p2", printer_name: "P2S <neu>"});
+if (!/P2S &lt;neu&gt;/.test(h))
+  throw new Error("the detail panel does not say which printer made the print (or does not escape it)");
+if (!/P1/.test(detail({...BASE})))
+  throw new Error("a print from before there were printer ids names no printer");
+console.log("the panel names the printer the print was made on");
+
 // --- a model with no plate still links, without a dangling fragment --------
 h = detail({...BASE, design_id: "424242"});
 if (!/makerworld\.com\/models\/424242/.test(h)) throw new Error("no link: " + h);

@@ -249,10 +249,16 @@
     gap:18px 26px; padding:14px 16px 16px; margin:0 0 8px;
     border-radius:12px; background:var(--surface-2); border:1px solid var(--border)}
   .det h4{margin:0 0 8px; font-size:12.5px; font-weight:650; color:var(--text-3)}
-  .det .dl{display:grid; grid-template-columns:auto 1fr; gap:4px 14px;
+  /* A value may be one long word - a slicer profile or a group name joined
+     with underscores. A grid track is never narrower than its longest word
+     unless told so, and the text then ran out of the panel; minmax(0,1fr) and
+     a break anywhere keep it inside, wrapped. */
+  .det > div{min-width:0}
+  .det .dl{display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 14px;
     font-size:12.5px; align-items:baseline}
   .det .dl .k{color:var(--text-3); white-space:nowrap}
-  .det .dl .v{font-variant-numeric:tabular-nums; text-align:right;
+  .det .dl .v{font-variant-numeric:tabular-nums; text-align:right; min-width:0;
+    overflow-wrap:anywhere;
     font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
   .det .slot{display:flex; align-items:center; gap:9px; padding:5px 0;
     border-top:1px solid var(--border); font-size:12.5px; flex-wrap:wrap}
@@ -1436,6 +1442,7 @@
   :root:root[data-look=kammer] .set-row input[type=text],
   :root:root[data-look=kammer] .set-row input[type=password],
   :root:root[data-look=kammer] .set-row select,
+  :root:root[data-look=kammer] .pl-add input,
   :root:root[data-look=kammer] .mtx input,
   :root:root[data-look=kammer] .draft input,
   :root:root[data-look=kammer] .nm-input{background:var(--bg); border:1px solid var(--border-strong);
@@ -1518,6 +1525,45 @@
   .rail-status .sub{font-family:var(--mono); font-size:11.5px; color:var(--text-3);
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .rail-status .upd{font-family:var(--mono); font-size:11.5px; color:var(--text-3)}
+  /* the printers, once there is more than one: a row each, the one the printer
+     pages show is marked. Hidden entirely with one printer. */
+  .plist{display:flex; flex-direction:column; gap:2px; margin:0 4px 8px; min-width:0}
+  .plist[hidden]{display:none}
+  .plist .pl-row{display:grid; grid-template-columns:auto 1fr; align-items:center;
+    column-gap:8px; row-gap:1px; width:100%; min-width:0; padding:7px 10px;
+    border:1px solid transparent; border-radius:6px; background:none; font:inherit;
+    color:var(--text-2); text-align:left; cursor:pointer}
+  .plist .pl-row:hover{border-color:var(--border)}
+  .plist .pl-row.on{border-color:var(--border); background:var(--surface); color:var(--text)}
+  .plist .pl-name{font-weight:600; font-size:13.5px; min-width:0;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .plist .pl-st{grid-column:2; font-size:11.5px; color:var(--text-3); min-width:0;
+    font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  /* which printer made a print, under its start time in the history */
+  .pl-chip{display:inline-block; margin-top:3px; padding:0 6px; border:1px solid var(--border);
+    border-radius:3px; font-size:11px; font-weight:600; color:var(--text-2); white-space:nowrap}
+  #histPrinterSeg[hidden]{display:none}
+  #printerSeg{display:none}
+  .pl-admin .row .v{display:flex; gap:10px; align-items:center; justify-content:flex-end; flex-wrap:wrap}
+  .pl-admin .row .k{display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0}
+  .set-sub{margin:22px 0 10px; font-size:14px; font-weight:700; color:var(--text)}
+  .sub-sec > .set-sub:first-child{margin-top:4px}
+  .pl-cards{display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px}
+  .pl-card{display:flex; flex-direction:column; gap:10px; min-width:0; padding:12px 14px;
+    border:1px solid var(--border); border-radius:6px}
+  .pl-card .pc-head{display:flex; align-items:center; gap:8px; min-width:0}
+  .pl-card .pc-head b{font-size:14.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .pc-model{color:var(--text-3); font-size:12px; font-weight:500}
+  .pl-card .dl{display:grid; grid-template-columns:auto minmax(0, 1fr); gap:4px 12px; font-size:12.5px}
+  .pl-card .dl .k{color:var(--text-3); white-space:nowrap}
+  .pl-card .dl .v{text-align:right; overflow-wrap:anywhere; font-family:var(--mono)}
+  .pl-card .pc-acts{display:flex; gap:8px; margin-top:auto}
+  .pl-add{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:14px}
+  .pl-add input{font:inherit; font-size:13px; width:min(220px,100%); min-width:0; padding:7px 10px;
+    border-radius:9px; border:1px solid var(--border-strong); background:var(--surface-2);
+    color:var(--text); outline:none}
+  .pl-add input:focus{border-color:var(--accent)}
+  .pl-admin > .set-note{padding-left:0}
   :root:root[data-look=kammer] .rail .sections{display:flex; flex-direction:column;
     align-items:stretch; gap:1px; margin:0; padding:0; background:none; border:0; border-radius:0}
   .rail .rgrp{display:flex; flex-direction:column; gap:1px}
@@ -1604,8 +1650,10 @@
   :root:root[data-look=kammer] .head-stats .hs-label{font-family:var(--sans); font-size:13px;
     font-weight:500; letter-spacing:0; text-transform:none; color:var(--text-2)}
   /* a live state pulses in the heat colour; nothing else on the page moves */
-  :root:root[data-look=kammer] .dot.on{background:var(--accent)}
-  :root:root[data-look=kammer] .dot.on::after{background:var(--accent)}
+  /* online is green, as everywhere else: orange here read as a warning next to
+     an offline printer's red */
+  :root:root[data-look=kammer] .dot.on{background:var(--good)}
+  :root:root[data-look=kammer] .dot.on::after{background:var(--good)}
   :root:root[data-look=kammer] .htab td{padding:12px 14px 12px 0}
   :root:root[data-look=kammer] .modal-card{border-radius:6px}
 
@@ -1630,6 +1678,89 @@
   #v-printer-now .now-ams{grid-column:span 12}
   #v-printer-now .now-tchart{grid-column:span 8}
   #v-printer-now .now-pchart{grid-column:span 4}
+  /* the power chart fills what the figures leave, down to the bottom of the
+     temperature card beside it, and is drawn at its real size (drawPowerChart) -
+     a fixed 900-wide drawing squeezed into a third of the row came out as a
+     thin strip with unreadable axes */
+  /* the overview (buildOverview): what all printers add up to, then a card each */
+  #v-printer-all .ov-sum{grid-column:span 12; display:flex; flex-wrap:wrap; gap:16px 44px;
+    align-items:flex-start}
+  .ov-sum .meta-val{font-size:20px; min-width:0; white-space:nowrap}
+  .ov-sum .ov-sub{margin-top:4px}
+  #v-printer-all .ov-grid{grid-column:span 12; display:grid; gap:16px;
+    grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); align-items:stretch}
+  /* one printer: a card the width of a card, not of the screen */
+  #v-printer-all .ov-grid.one{grid-template-columns:minmax(0, 780px)}
+  .ov-since{font-size:12.5px; color:var(--text-3); margin-top:5px}
+  .ov-since b{color:var(--text-2); font-weight:600}
+  .ov-facts{display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:12px 18px}
+  .ov-facts .meta-val{font-size:15px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .ov-ams-meta{font-size:12px; color:var(--text-3); margin-top:10px}
+  .ov-spools{display:flex; flex-wrap:wrap; gap:10px; margin-top:12px}
+  .ov-sp{width:58px; display:flex; flex-direction:column; align-items:center; gap:3px;
+    font-size:11px; color:var(--text-3); text-align:center}
+  /* the spool's colour, filled to what is left on it */
+  .ov-sp .lvl{position:relative; width:22px; height:34px; border-radius:4px; overflow:hidden;
+    background:var(--track); box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+  .ov-sp .lvl i{position:absolute; left:0; right:0; bottom:0; background:var(--fc)}
+  .ov-sp.empty .lvl{background:repeating-linear-gradient(45deg, transparent 0 3px, var(--border-strong) 3px 4px)}
+  .ov-sp.on .lvl{outline:2px solid var(--text); outline-offset:2px}
+  .ov-sp b{color:var(--text-2); font-weight:600; font-size:11.5px; max-width:100%;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .ov-foot{font-size:12px; color:var(--text-3); display:flex; flex-wrap:wrap; gap:4px 16px}
+  .ov-foot b{color:var(--text-2); font-weight:600}
+  .ov-foot .upd{color:var(--accent)}
+  .ov-fail{color:var(--danger)}
+  /* min-width:0 - a long job name is cut short, it does not widen the card */
+  .ov-card{position:relative; display:flex; flex-direction:column; min-width:0; transition:border-color .15s}
+  .ov-card:hover{border-color:var(--accent)}
+  .ov-body{display:flex; flex-direction:column; flex:1}
+  /* laid over the card and never redrawn, so a frame arriving mid-click cannot eat it */
+  .ov-hit{position:absolute; inset:0; width:100%; background:transparent; border:0; padding:0;
+    cursor:pointer; border-radius:inherit}
+  .ov-hit:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+  .ov-head{display:flex; align-items:center; gap:10px; margin-bottom:16px; min-height:28px}
+  .ov-name{margin:0; font-size:18px; font-weight:680}
+  .ov-model{font-size:12px; color:var(--text-3)}
+  .ov-flags{margin-left:auto; display:flex; gap:8px; align-items:center}
+  .ov-warn{color:var(--warn); font-size:12.5px; font-weight:650}
+  .ov-job{font-size:16px; font-weight:640; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .ov-prog{display:flex; align-items:flex-end; gap:18px; margin:10px 0 12px}
+  .ov-pct{font-size:48px; font-weight:670; line-height:.9; letter-spacing:-.02em}
+  .ov-pct .u{font-size:20px; color:var(--text-3); margin-left:2px; font-weight:500}
+  .ov-eta{font-size:13px; color:var(--text-2); line-height:1.55}
+  .ov-eta b{color:var(--text)}
+  .ov-sub{font-size:12.5px; color:var(--text-3); margin-top:10px; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis}
+  .ov-sub b{color:var(--text-2); font-weight:600}
+  .ov-big{font-size:30px; font-weight:650; line-height:1.1}
+  .ov-sec{border-top:1px solid var(--border); margin-top:16px; padding-top:14px}
+  .ov-body > .ov-sec:last-child{margin-top:auto}
+  .ov-body > .ov-sec:nth-last-child(2){margin-bottom:16px}
+  .ov-temps{display:flex; flex-wrap:wrap; gap:8px 20px}
+  .ov-t{display:flex; align-items:baseline; gap:6px; font-size:13px}
+  .ov-t .tsw{width:9px; height:9px; border-radius:2px; flex:none; align-self:center}
+  .ov-tl{color:var(--text-3)}
+  .ov-t b{font-family:var(--mono); font-weight:600; font-size:14px}
+  .ov-tt{color:var(--text-3); font-family:var(--mono); font-size:12px}
+  .ov-fil{display:flex; align-items:center; gap:12px; font-size:13px; min-height:24px}
+  .ov-chip{min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .ov-chip .fdot{display:inline-block; width:10px; height:10px; border-radius:3px;
+    background:var(--fc); margin-right:7px; vertical-align:-1px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+  .ov-figs{display:flex; gap:28px; flex-wrap:wrap}
+  .ov-figs .meta-val{font-size:16px}
+  .ov-card .errbar{margin-top:12px}
+  @media (max-width: 560px){
+    #v-printer-all .ov-grid{grid-template-columns:minmax(0, 1fr)}
+    .ov-pct{font-size:40px}
+  }
+  /* on the overview no single printer is "the" one: the rail marks none */
+  #printerList.all .pl-row.on{background:transparent; border-color:transparent}
+  #powerCard, #v-printer-now .now-tchart{display:flex; flex-direction:column}
+  #powerCard .pchart-wrap{flex:1 1 auto; min-height:150px; margin-top:14px}
+  #v-printer-now .tchart-wrap{flex:1 1 auto; min-height:180px}
+  #powerCard .pchart-wrap > svg,
+  #v-printer-now .tchart-wrap > svg{position:absolute; inset:0; width:100%; height:100%; display:block}
   /* no plug, no power card: the temperature chart takes the row */
   #v-printer-now:has(#powerCard[style*="none"]) .now-tchart{grid-column:span 12}
   @media (max-width:1180px){
@@ -1933,7 +2064,9 @@
     .rail{position:fixed; z-index:30; left:0; right:0; bottom:0; top:auto; width:auto; height:auto;
       flex-direction:row; padding:0 0 env(safe-area-inset-bottom); border-right:0;
       border-top:1px solid var(--border); background:var(--surface); overflow:visible}
-    .rail .brand, .rail-status{display:none}
+    .rail .brand, .rail-status, .plist{display:none}
+    /* the rail's printer list is gone on a phone; the top bar carries it */
+    #printerSeg:not([hidden]){display:inline-flex}
     /* the base sheet sends .sections to order:10 at full width below 1150px */
     :root:root[data-look=kammer] .rail .sections{flex-direction:row; flex:1; gap:0; order:0; width:auto}
     .rail .rgrp{flex:1; flex-direction:row}
@@ -1984,11 +2117,15 @@
     <div class="sub" id="serial">—</div>
     <span class="upd" id="lastUpd"></span>
   </div>
+  <!-- every printer, when there is more than one; a click picks which one the
+       printer pages are about -->
+  <div class="plist" id="printerList" hidden aria-label="Printers"></div>
   <!-- every section and every view at once, so where you are and where else
        you could be are both on screen. Built to match NAV (t_layout checks it). -->
   <nav class="sections" id="sections" aria-label="Sections">
     <div class="rgrp">
       <button class="rsec" data-sec="printer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z"/><path d="M8 7h8v6H8z"/><path d="M8 17h8"/></svg><span data-i18n="Printer">Printer</span></button>
+      <button class="rview" data-sec="printer" data-view="all"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/></svg><span data-i18n="Overview">Overview</span></button>
       <button class="rview" data-sec="printer" data-view="now"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5z"/><path d="M8 7h8v6H8z"/><path d="M8 17h8"/></svg><span data-i18n="Now">Now</span></button>
       <button class="rview" data-sec="printer" data-view="machine"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span data-i18n="Hardware">Hardware</span></button>
       <button class="rview" data-sec="printer" data-view="drive"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8v8H8z"/><path d="M6 11h12v6a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4z"/></svg><span data-i18n="USB drive">USB drive</span></button>
@@ -2033,6 +2170,8 @@
     </div>
     <!-- Wi-Fi strength lives on the Machine tab: static-ish detail, not worth a
          permanent slot in a header that has to survive a phone screen -->
+    <span class="seg" id="histPrinterSeg" hidden aria-label="Printers"></span>
+    <span class="seg" id="printerSeg" hidden aria-label="Printers"></span>
     <span class="pill recwrap" id="recWrap" title="Auto = record only while printing (stream stays connected). On = always record. Off = stop recording AND disconnect the printer stream so the app is fully idle.">
       <span class="recdot" id="recDot"></span>
       <span class="seg" id="recSeg">
@@ -2200,13 +2339,13 @@
           <button data-h="24">24h</button>
         </div>
       </div>
-      <div class="chart-wrap">
-        <svg id="chart" viewBox="0 0 900 200" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block"></svg>
+      <div class="chart-wrap tchart-wrap" id="tchartWrap">
+        <svg id="chart"></svg>
         <div class="tip" id="tip"></div>
       </div>
       <div class="legend">
-        <span><i style="background:var(--s-noz0)"></i><span data-i18n="Nozzle 1">Nozzle 1</span></span>
-        <span><i style="background:var(--s-noz1)"></i><span data-i18n="Nozzle 2">Nozzle 2</span></span>
+        <span><i style="background:var(--s-noz0)"></i><span id="legNoz0" data-i18n="Nozzle 1">Nozzle 1</span></span>
+        <span id="legNoz1"><i style="background:var(--s-noz1)"></i><span data-i18n="Nozzle 2">Nozzle 2</span></span>
         <span><i style="background:var(--s-bed)"></i><span data-i18n="Bed">Bed</span></span>
         <span><i style="background:var(--s-chamber)"></i><span data-i18n="Chamber">Chamber</span></span>
       </div>
@@ -2222,16 +2361,27 @@
       </div>
       <div class="pwr-row">
         <div><div class="pwr-now"><span id="powerW">—</span><span class="pwr-unit">W</span></div>
-             <div class="meta-label" data-i18n="now">now</div></div>
+             <!-- "now", plus voltage and current when the plug reports them -->
+             <div class="meta-label" id="powerNowLbl">now</div></div>
         <div><div class="meta-val" id="powerToday">—</div><div class="meta-label" data-i18n="today">today</div></div>
         <div><div class="meta-val" id="powerMonth">—</div><div class="meta-label" data-i18n="this month">this month</div></div>
         <div><div class="meta-val" id="powerCost">—</div><div class="meta-label" data-i18n="this print">this print</div></div>
       </div>
-      <div class="chart-wrap" style="margin-top:14px">
-        <svg id="pchart" viewBox="0 0 900 150" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block"></svg>
+      <div class="chart-wrap pchart-wrap" id="pchartWrap">
+        <svg id="pchart"></svg>
         <div class="tip" id="ptip"></div>
       </div>
     </section>
+  </div>
+
+  <!-- ============ PRINTER · Overview ============
+       Every printer at a glance, with one printer as with several: a strip of
+       what they add up to, then a card per printer, side by side. Display only -
+       a click on a card opens that printer's own Now page, where the controls
+       are. Filled by buildOverview(). -->
+  <div class="dash view" id="v-printer-all">
+    <section class="card ov-sum" id="ovSum"></section>
+    <div class="ov-grid" id="ovGrid"></div>
   </div>
 
   <!-- ============ PRINTER · Hardware ============
@@ -2272,7 +2422,8 @@
     <section class="card span-12">
       <div class="card-head" style="margin-bottom:0">
         <h3 data-i18n="Raw printer data">Raw printer data</h3>
-        <span class="meta" data-i18n="everything the X2D reports">everything the X2D reports</span>
+        <!-- names the printer chosen in the rail; set by render() -->
+        <span class="meta" id="rawMeta">everything the printer reports</span>
         <span class="raw-legend" id="rawLegend" style="display:none">
           <span><span class="sw sw-on"></span><span data-i18n="used by the app">used by the app</span></span>
           <span><span class="sw sw-off"></span><span data-i18n="not yet used">not yet used</span></span>
@@ -2384,6 +2535,19 @@
   <div class="dash view" id="v-prints-statistics">
     <section class="span-12 stat-kpis" aria-label="Statistics">
       <div class="kpis" id="statKpis"></div>
+    </section>
+    <!-- only with more than one printer: which machine did what -->
+    <section class="card span-12" id="statPrintersCard" style="display:none">
+      <div class="card-head"><h3 data-i18n="By printer">By printer</h3>
+        <span class="meta" data-i18n="all prints, whatever is filtered above">all prints, whatever is filtered above</span></div>
+      <div class="rows" id="statPrinters"></div>
+    </section>
+    <!-- what each plug drew while nothing printed, from the plug's own monthly counter -->
+    <section class="card span-12" id="standbyCard" style="display:none">
+      <div class="card-head"><h3 data-i18n="Standby">Standby</h3>
+        <span class="meta" data-i18n="what the plug drew while nothing was printing">what the plug drew while nothing was printing</span></div>
+      <div id="standbyBody"></div>
+      <div class="mnt-note" data-i18n="The plug's own monthly total minus what the prints drew. A print counts in the month it started; the average is over the hours the plug was switched on and not printing.">The plug's own monthly total minus what the prints drew. A print counts in the month it started; the average is over the hours the plug was switched on and not printing.</div>
     </section>
   <section class="card span-6" id="costCard" style="display:none">
     <div class="card-head"><h3 data-i18n="Cost">Cost</h3><span class="meta" id="costMeta"></span></div>
@@ -2518,7 +2682,8 @@
       </div>
       <div class="mnt-sum" id="maintSum"></div>
       <div class="mnt" id="maintRows"></div>
-      <div class="mnt-note" data-i18n="Bambu's X2D intervals are calendar-based (X/Y ~2 months, Z ~4 months); shown here as print-hours for ~3 h/day. Click an interval to adjust to your usage.">Bambu's X2D intervals are calendar-based (X/Y ~2 months, Z ~4 months); shown here as print-hours for ~3 h/day. Click an interval to adjust to your usage.</div>
+      <!-- names the model of the printer shown; set by loadMaint() -->
+      <div class="mnt-note" id="maintNote"></div>
     </section>
   </div>
 
@@ -2531,7 +2696,11 @@
       <div class="card-head">
         <h3 data-i18n="Settings">Settings</h3>
         <span class="meta" id="setMeta"></span>
-        <button class="wbtn" id="setSave" style="margin-left:auto"
+        <button class="wbtn" id="setRestart" style="margin-left:auto"
+                data-i18n-title="Restart the app, for settings that only take effect on start"
+                title="Restart the app, for settings that only take effect on start"
+                data-i18n="Restart app">Restart app</button>
+        <button class="wbtn" id="setSave" style="margin-left:0"
                 data-i18n="Save changes">Save changes</button>
       </div>
       <div class="warn" id="setAuthNote" style="border-left-color:var(--warn)">
@@ -2754,7 +2923,7 @@ const DE = {
   "Could not set what is left.":"„Übrig“ konnte nicht gesetzt werden.",
   "That is not an amount in grams.":"Das ist keine Angabe in Gramm.",
   // navigation / header
-  "Overview":"Overview", "Machine":"Drucker", "Print history":"Druckverlauf",
+  "Overview":"Überblick", "Machine":"Drucker", "Print history":"Druckverlauf",
   "Live view":"Live-Ansicht", "printer camera":"Druckerkamera",
   // short forms - the nav has to fit on a phone; the cards keep the long names
   "History":"Verlauf", "Live":"Live", "Wi-Fi signal":"WLAN-Signal",
@@ -3016,7 +3185,7 @@ const DE = {
   "Print time":"Druckzeit", "Energy":"Energie", "Total cost":"Gesamtkosten", "avg":"Ø",
   "Maintenance":"Wartung", "of tracked printing":"erfasste Druckzeit",
   "Bambu guide ↗":"Bambu-Anleitung ↗",
-  "Bambu's X2D intervals are calendar-based (X/Y ~2 months, Z ~4 months); shown here as print-hours for ~3 h/day. Click an interval to adjust to your usage.":"Bambus X2D-Intervalle sind kalenderbasiert (X/Y ~2 Monate, Z ~4 Monate); hier als Druckstunden bei ~3 h/Tag. Zum Anpassen ein Intervall anklicken.",
+  "Bambu's {model} intervals are calendar-based (X/Y ~2 months, Z ~4 months); shown here as print-hours for ~3 h/day. Click an interval to adjust to your usage.":"Bambus {model}-Intervalle sind kalenderbasiert (X/Y ~2 Monate, Z ~4 Monate); hier als Druckstunden bei ~3 h/Tag. Zum Anpassen ein Intervall anklicken.",
   "every":"alle", "since done":"seit erledigt", "in":"in", "overdue":"überfällig",
   "Done":"Erledigt", "Maintenance interval in print hours:":"Wartungsintervall in Druckstunden:",
   "General clean (dust, debris, build plate)":"Grundreinigung (Staub, Reste, Druckplatte)",
@@ -3032,7 +3201,7 @@ const DE = {
   "set":"setzen", "Set target °C (0 = off):":"Zieltemperatur °C (0 = aus):",
   // machine tab
   "Fans & airflow":"Lüfter & Luftstrom", "AI monitoring":"KI-Überwachung",
-  "Raw printer data":"Rohdaten des Druckers", "everything the X2D reports":"alles, was der X2D meldet",
+  "Raw printer data":"Rohdaten des Druckers", "everything {printer} reports":"alles, was {printer} meldet",
   "Show":"Anzeigen", "Hide":"Verbergen",
   "used by the app":"von der App genutzt", "not yet used":"noch ungenutzt",
   "Part cooling":"Bauteilkühlung", "Aux fan":"Zusatzlüfter", "Chamber fan":"Kammerlüfter",
@@ -3207,6 +3376,25 @@ const DE = {
   "then answer the first page again.":"ausführen und die erste Seite neu beantworten.",
   "unsaved change":"ungespeicherte Änderung", "unsaved changes":"ungespeicherte Änderungen",
   "Restart the app for these to take effect":"Für diese Änderungen die App neu starten",
+  "Restart app":"App neu starten", "Restart now":"Jetzt neu starten",
+  "All":"Alle", "show details":"Details anzeigen",
+  // the overview
+  "Printing now":"Drucken gerade", "Next to finish":"Als Nächstes fertig",
+  "Power now":"Leistung jetzt", "Running prints so far":"Laufende Drucke bisher",
+  "at the end":"am Ende", "Finished today":"Heute fertig", "running for":"läuft seit",
+  "Prints today":"Drucke heute", "Print time today":"Druckzeit heute",
+  "Filament today":"Filament heute", "Wi-Fi":"WLAN", "Firmware update":"Firmware-Update",
+  "Restart the app, for settings that only take effect on start":
+    "App neu starten – für Einstellungen, die erst beim Start greifen",
+  "Restart the app now? The dashboard is gone for a few seconds.":
+    "App jetzt neu starten? Das Dashboard ist für ein paar Sekunden weg.",
+  "A print is running: the printer carries on, and the app picks the job back up.":
+    "Es läuft ein Druck: Der Drucker druckt weiter, die App übernimmt den Auftrag wieder.",
+  "Unsaved changes on this page are lost.":"Ungespeicherte Änderungen auf dieser Seite gehen verloren.",
+  "Restarting…":"Startet neu …", "App restarted":"App neu gestartet",
+  "Could not restart the app.":"App konnte nicht neu gestartet werden.",
+  "The app has not come back. Look at app.log on the server.":
+    "Die App ist nicht zurückgekommen. Bitte app.log auf dem Server ansehen.",
   "set — type to replace":"gesetzt – zum Ersetzen tippen", "not set":"nicht gesetzt",
   "+ Add row":"+ Zeile", "remove":"entfernen", "name":"Name",
   "Printer":"Drucker", "Cost":"Kosten", "Controls":"Steuerung",
@@ -3246,11 +3434,164 @@ const DE = {
   "not recording":"keine Aufzeichnung",
   "Auto":"Auto", "On":"An", "Off":"Aus",
   "Chamber light":"Kammerlicht", "on":"an", "off":"aus",
+  // more than one printer
+  "Printers & plugs":"Drucker & Steckdosen", "Plugs":"Steckdosen", "Plug":"Steckdose",
+  "Standby":"Standby", "what the plug drew while nothing was printing":"was die Steckdose zog, während nichts gedruckt wurde",
+  "The plug's own monthly total minus what the prints drew. A print counts in the month it started; the average is over the hours the plug was switched on and not printing.":
+    "Monatssumme der Steckdose minus Verbrauch der Drucke. Ein Druck zählt in dem Monat, in dem er begann; der Durchschnitt gilt für die Stunden, in denen die Steckdose an war und nicht gedruckt wurde.",
+  "idle":"im Leerlauf", "Month":"Monat", "Plug total":"Steckdose gesamt",
+  "Poll when idle":"Im Leerlauf abfragen",
+  "as often as while printing":"so oft wie beim Drucken", "every minute":"jede Minute",
+  "every 5 minutes":"alle 5 Minuten", "every 15 minutes":"alle 15 Minuten",
+  "only while the page is open":"nur bei offener Seite",
+  "While a print runs, for 10 minutes after it and while the page is open the plug is read as often as set above. A print starting is noticed at once either way.":
+    "Während eines Drucks, 10 Minuten danach und solange die Seite offen ist, wird die Steckdose so oft abgefragt wie oben eingestellt. Ein Druckstart wird in jedem Fall sofort bemerkt.",
+  "Plug account":"Steckdosen-Konto",
+  "The account the Tapo app is signed in with. One for every plug.":
+    "Das Konto, mit dem die Tapo-App angemeldet ist. Eins für alle Steckdosen.",
+  "Edit":"Bearbeiten", "Add a plug":"Steckdose hinzufügen", "no plug set up":"keine Steckdose eingerichtet",
+  "details missing":"Angaben fehlen", "waiting for a reading":"warte auf Messwert",
+  "connection started":"Verbindung gestartet",
+  "Enter the plug's details, then save.":"Daten der Steckdose eintragen, dann speichern.",
+  "Printer added - enter its address, serial and access code on its tab.":
+    "Drucker hinzugefügt – IP-Adresse, Seriennummer und Zugangscode in seinem Reiter eintragen.",
+  "A new printer gets its own tab: enter its address, serial and access code there once it has arrived and save - it connects at once. Removing a printer keeps its prints in the history.":
+    "Ein neuer Drucker bekommt einen eigenen Reiter: Dort IP-Adresse, Seriennummer und Zugangscode eintragen, sobald er da ist, und speichern – er verbindet sich sofort. Wird ein Drucker entfernt, bleiben seine Drucke im Verlauf.",
+  "Each plug belongs to a printer: what it measures is what that printer's prints are charged. A plug for another printer comes with that printer.":
+    "Jede Steckdose gehört zu einem Drucker: Was sie misst, wird dessen Drucken als Strom berechnet. Eine Steckdose für einen weiteren Drucker kommt mit diesem Drucker.",
+  "Printers":"Drucker", "not set up yet":"noch nicht eingerichtet", "Not set up":"Nicht eingerichtet",
+  "set up":"eingerichtet", "printed on":"gedruckt auf", "By printer":"Nach Drucker",
+  "all prints, whatever is filtered above":"alle Drucke, unabhängig vom Filter oben",
+  "All printers":"Alle Drucker", "Remove":"Entfernen", "Add a printer":"Drucker hinzufügen",
+  "Name, e.g. P2S":"Name, z. B. P2S", "That did not work.":"Das hat nicht geklappt.",
+  "Printer removed.":"Drucker entfernt.",
+  "remove this printer? Its prints stay in the history.":
+    "diesen Drucker entfernen? Seine Drucke bleiben im Verlauf.",
+  // settings of each printer
+  "Name":"Name",
+  "What this printer is called on the page. Empty shows the model.":
+    "Wie dieser Drucker auf der Seite heißt. Leer zeigt das Modell.",
+  "Show its camera":"Kamera anzeigen",
+  "Relay this printer's camera through go2rtc when the camera is enabled. Needs LAN mode live view switched on at the printer.":
+    "Die Kamera dieses Druckers über go2rtc weiterleiten, wenn die Kamera aktiviert ist. Am Drucker muss die LAN-Liveansicht eingeschaltet sein.",
 };
 
 let LANG = localStorage.getItem("bambu-lang") || "de";   // German by default
 const t = s => (LANG === "de" ? (DE[s] ?? s) : s);
 let lastState = null;
+
+/* ---------- which printer ----------
+   Every printer streams its state over the one /events connection, tagged with
+   its id. The pages about a machine (Now, Hardware, USB drive, raw data, Live,
+   Maintenance) show the one picked in the rail; the history and statistics show
+   all of them unless narrowed. With one printer there is nothing to pick and
+   none of this is on screen. */
+const STATES = {};                 // printer id -> its latest state
+let PRINTERS_LIST = [];            // /api/printers, the first printer first
+let PRINTER = localStorage.getItem("bambu-printer") || "p1";
+let HIST_PRINTER = localStorage.getItem("bambu-hist-printer") || "";   // "" = all
+const multiPrinter = () => PRINTERS_LIST.length > 1;
+let PRINTERS_LOADED = false;       // until /api/printers answers, "how many" is not known
+const withPrinter = url => url + (url.includes("?") ? "&" : "?") + "printer=" + encodeURIComponent(PRINTER);
+const histQ = () => HIST_PRINTER ? "printer=" + encodeURIComponent(HIST_PRINTER) : "";
+const printerName = id => ((PRINTERS_LIST.find(p => p.id === id) || {}).name) || String(id || "").toUpperCase();
+// a print's printer is worth naming only when the table mixes printers
+const showPrinterChip = () => !HIST_PRINTER
+  && (multiPrinter() || new Set(histRows.map(r => r.printer_id || "p1")).size > 1);
+
+function printerStatus(p){
+  const s = STATES[p.id];
+  if(!p.configured) return t("not set up yet");
+  if(!s) return t("connecting…");
+  if(s.stream_enabled === false) return t("Stream off");
+  if(!s.connected) return t("Offline");
+  const j = s.job || {};
+  if(BUSY_STATES.includes(j.state_label)){
+    const bits = [t(j.state_label)];
+    if(j.percent != null) bits.push(j.percent + " %");
+    if(j.remaining_min > 0) bits.push(fmtEta(j.remaining_min));
+    return bits.join(" · ");
+  }
+  return t(j.state_label || "Idle");
+}
+function printerDot(p){
+  const s = STATES[p.id];
+  if(!p.configured || !s || s.stream_enabled === false) return "dot idle";
+  return "dot " + (s.connected ? "on" : "off");
+}
+// Built when the list of printers changes, and only updated in place after
+// that: the states arrive about once a second, and a list rebuilt under the
+// pointer swallows the click that was meant for it.
+function buildPrinterList(){
+  const multi = multiPrinter();
+  $("printerList").hidden = !multi;
+  $("printerSeg").hidden = !multi;
+  if(!multi){ $("printerList").innerHTML = ""; $("printerSeg").innerHTML = ""; return; }
+  $("printerList").innerHTML = PRINTERS_LIST.map(p=>
+    `<button class="pl-row${p.id===PRINTER ? " on" : ""}" type="button" data-printer="${esc(p.id)}"
+        aria-pressed="${p.id===PRINTER}"><span class="${printerDot(p)}"></span><span
+        class="pl-name">${esc(p.name)}</span><span class="pl-st">${esc(printerStatus(p))}</span></button>`
+  ).join("");
+  $("printerSeg").innerHTML = PRINTERS_LIST.map(p=>
+    `<button type="button" data-printer="${esc(p.id)}"${p.id===PRINTER ? ' class="on"' : ""}>${esc(p.name)}</button>`
+  ).join("");
+  markPrinterPickers();
+}
+// which printer the rail and the phone's picker mark: none of them on the
+// overview, which is about all of them
+function markPrinterPickers(){
+  const all = ovOn();
+  $("printerList").classList.toggle("all", all);
+  $("printerSeg").querySelectorAll("button").forEach(b=>
+    b.classList.toggle("on", !all && b.dataset.printer === PRINTER));
+}
+function updatePrinterList(){
+  if(!multiPrinter()) return;
+  for(const p of PRINTERS_LIST){
+    const row = $("printerList").querySelector(`[data-printer="${CSS.escape(p.id)}"]`);
+    if(!row) continue;
+    row.querySelector(".dot").className = printerDot(p);
+    const st = printerStatus(p);
+    const el = row.querySelector(".pl-st");
+    if(el.textContent !== st) el.textContent = st;
+  }
+}
+function selectPrinter(id){
+  if(id === PRINTER || !PRINTERS_LIST.some(p => p.id === id)) return;
+  PRINTER = id;
+  localStorage.setItem("bambu-printer", id);
+  // nothing of the other printer may stay on screen while this one loads
+  lastState = null;
+  tempData = []; powerData = [];
+  render(STATES[id] || {printer_id: id, connected: false, printer: {},
+                        job: {state_label: "Connecting..."}});
+  buildPrinterList();
+  loadTempHistory(); loadPowerHistory();
+  if(rawOpen) loadRaw();
+  // re-runs whatever the open view fetched, now for this printer
+  go(VIEW.sec, VIEW.view, true);
+}
+async function loadPrinters(){
+  try{ PRINTERS_LIST = (await (await fetch("/api/printers")).json()).printers || []; }
+  catch(_){ return; }
+  PRINTERS_LOADED = true;
+  if(PRINTERS_LIST.length && !PRINTERS_LIST.some(p => p.id === PRINTER)){
+    PRINTER = PRINTERS_LIST[0].id;
+    localStorage.setItem("bambu-printer", PRINTER);
+    if(STATES[PRINTER]) render(STATES[PRINTER]);
+  }
+  if(HIST_PRINTER && !multiPrinter()) HIST_PRINTER = "";
+  buildPrinterList();
+  if(VIEW.sec) go(VIEW.sec, VIEW.view, true);     // the crumb and the prints filter
+}
+function onPrinterClick(e){
+  const b = e.target.closest("[data-printer]");
+  if(!b) return;
+  // from the overview, picking a printer means "show me this one"
+  const fromAll = ovOn();
+  selectPrinter(b.dataset.printer);
+  if(fromAll) go("printer", "now");
+}
 
 function applyStatic(){
   document.querySelectorAll("[data-i18n]").forEach(el=>{
@@ -3272,6 +3613,10 @@ function setLang(l){
   localStorage.setItem("bambu-lang", l);
   applyStatic();
   if(lastState) render(lastState);   // everything built in JS
+  // the page head of a printer page carries more than its i18n key (which
+  // printer, the way back to all of them); go() writes it - and the overview
+  if(VIEW.sec === "printer") go(VIEW.sec, VIEW.view, true);
+  buildPrinterList();
   loadPrints();
   if(mw.navs) mwRenderNavs();
   if(mw.detail) mwRenderDetail();
@@ -3451,7 +3796,8 @@ function renderIdle(j, s){
   if(nozzle && nozzle.temp != null) bits.push(t("nozzle") + " " + Math.round(nozzle.temp) + " °C");
   $("idleSub").textContent = bits.join(" · ");
 
-  const last = printsCache.find(p => p.ended_at);
+  // this printer's last print, not the workshop's
+  const last = printsCache.find(p => p.ended_at && (p.printer_id || "p1") === PRINTER);
   if(!last){ $("idleLast").innerHTML = ""; return; }
   const name = last.label || last.design_title || last.name || "—";
   const g = last.filament_g_manual != null ? last.filament_g_manual : last.filament_g;
@@ -3782,6 +4128,9 @@ function render(s){
     $("connText").textContent = t(s.connected ? "Live" : "Offline");
   }
   $("serial").textContent = (p.serial ? "SN "+p.serial : "") + (p.firmware ? " · fw "+p.firmware : "");
+  // the raw data view is about whichever printer is shown
+  $("rawMeta").textContent = t("everything {printer} reports")
+    .replace("{printer}", p.name || printerName(s.printer_id || PRINTER));
 
   // chamber LED toggle - reflect real state; only usable while connected
   const ledOn = (s.lights && s.lights.chamber_light) === "on";
@@ -3871,6 +4220,12 @@ function render(s){
   if(n1.label) $("noz1Label").textContent = t(n1.label) + (n1.role ? " ("+t(n1.role)+")" : "");
   $("noz0Badge").style.display = n0.active ? "inline-block" : "none";
   $("noz1Badge").style.display = n1.active ? "inline-block" : "none";
+  // a one-nozzle printer (P2S): no empty second tile, no empty second curve
+  const single = nz.length === 1;
+  $("noz1").closest(".temp").style.display = single ? "none" : "";
+  $("legNoz1").style.display = single ? "none" : "";
+  $("legNoz0").dataset.i18n = single ? "Nozzle" : "Nozzle 1";
+  $("legNoz0").textContent = t($("legNoz0").dataset.i18n);
   if(tp.chamber) setTemp("chamber", tp.chamber.cur, tp.chamber.target, 70);
 
   // printer-reported errors (why a print failed) - only shown when non-zero
@@ -3962,6 +4317,7 @@ function render(s){
   if(pw.watts!=null || pw.error){
     $("powerCard").style.display="";
     $("powerW").textContent = pw.watts!=null ? Math.round(pw.watts) : "—";
+    $("powerNowLbl").textContent = t("now") + voltAmp(pw);
     $("powerToday").textContent = pw.today_wh!=null ? dec(pw.today_wh/1000, 2)+" kWh" : "—";
     $("powerMonth").textContent = pw.month_wh!=null ? dec(pw.month_wh/1000, 2)+" kWh" : "—";
     const lastPr=(s.cost||{}).last;   // energy of the current / most recent print
@@ -4089,8 +4445,17 @@ const SERIES=[
   {key:"bed_cur", name:"Bed", css:"--s-bed"},
   {key:"chamber", name:"Chamber", css:"--s-chamber"},
 ];
+// one nozzle: its readings are in noz0 (firmware id 0), and it is just "Nozzle"
+const SERIES_ONE=[
+  {key:"noz0", name:"Nozzle", css:"--s-noz0"},
+  {key:"bed_cur", name:"Bed", css:"--s-bed"},
+  {key:"chamber", name:"Chamber", css:"--s-chamber"},
+];
+const tempSeries = () =>
+  ((((lastState || {}).temps || {}).nozzles || []).length === 1) ? SERIES_ONE : SERIES;
 const SVGNS="http://www.w3.org/2000/svg";
-const M={t:14,r:58,b:24,l:36}, VW=900, VH=200;  // must match the svg viewBox
+// VW/VH: the chart's box in CSS pixels, measured on every draw (drawChart)
+const M={t:14,r:58,b:24,l:36}; let VW=900, VH=200;
 // temperature and power charts keep independent ranges + data (each has its own selector)
 let tempData=[], tempHours=1, powerData=[], powerHours=1;
 const el=(tag,a)=>{const e=document.createElementNS(SVGNS,tag); for(const k in a) e.setAttribute(k,a[k]); return e;};
@@ -4151,19 +4516,25 @@ function niceStep(range, target){
 // something other than a list is not, and the charts would then throw on every
 // redraw - including from the router, which calls them when Now comes up.
 async function loadTempHistory(){
-  try{ const r=await fetch("/api/history?hours="+tempHours); const d=await r.json();
+  try{ const r=await fetch(withPrinter("/api/history?hours="+tempHours)); const d=await r.json();
        tempData = Array.isArray(d) ? d : []; }
   catch(_){ tempData=[]; }
   drawChart();
 }
 async function loadPowerHistory(){
-  try{ const r=await fetch("/api/history?hours="+powerHours); const d=await r.json();
+  try{ const r=await fetch(withPrinter("/api/history?hours="+powerHours)); const d=await r.json();
        powerData = Array.isArray(d) ? d : []; }
   catch(_){ powerData=[]; }
   drawPowerChart();
 }
 function drawChart(){
   const svg=$("chart"); if(!svg) return;
+  // drawn at its real size, like the power chart beside it: the two cards share
+  // a row, and each chart fills what its card has left
+  const box=svg.parentElement, w=Math.round(box.clientWidth), h=Math.round(box.clientHeight);
+  if(w<60 || h<60) return;
+  VW=w; VH=h;
+  svg.setAttribute("viewBox", `0 0 ${VW} ${VH}`);
   svg.innerHTML="";
   const pts=tempData.filter(d=>d.ts);
   $("chartEmpty").style.display = pts.length<2 ? "block" : "none";
@@ -4173,13 +4544,13 @@ function drawChart(){
   // fix). A single 14,000,000 outlier would otherwise stretch the axis so far
   // that the gridline loop below emits hundreds of thousands of nodes.
   let lo=Infinity, hi=-Infinity;
-  for(const d of pts) for(const s of SERIES){const v=d[s.key]; if(sane(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}}
+  for(const d of pts) for(const s of tempSeries()){const v=d[s.key]; if(sane(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}}
   if(!isFinite(lo)){ $("chartEmpty").style.display="block"; return; }
   lo=Math.floor((lo-2)/10)*10; hi=Math.ceil((hi+4)/10)*10; if(hi-lo<20) hi=lo+20;
   const X=t=>M.l+(t-t0)/(t1-t0)*(VW-M.l-M.r);
   const Y=v=>VH-M.b-(v-lo)/(hi-lo)*(VH-M.t-M.b);
   // step derived from the range, so the loop is always ~6 lines whatever the data
-  const step=niceStep(hi-lo, 6);
+  const step=niceStep(hi-lo, Math.max(3, Math.min(6, Math.round((VH-M.t-M.b)/35))));
   for(let v=lo; v<=hi; v+=step){
     svg.appendChild(el("line",{class:"grid-line",x1:M.l,y1:Y(v),x2:VW-M.r,y2:Y(v)}));
     const tx=el("text",{class:"axis-txt",x:M.l-6,y:Y(v)+4,"text-anchor":"end"}); tx.textContent=v; svg.appendChild(tx);
@@ -4190,7 +4561,7 @@ function drawChart(){
     tx.textContent=new Date(t*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}); svg.appendChild(tx);
   }
   const surface=cvar("--surface");
-  for(const s of SERIES){
+  for(const s of tempSeries()){
     const c=cvar(s.css); let d="", last=null;
     for(const pt of pts){const v=pt[s.key]; if(!sane(v)) continue; const x=X(pt.ts),y=Y(v); d+=(d?"L":"M")+x+" "+y; last={x,y};}
     if(!d) continue;
@@ -4209,7 +4580,7 @@ function drawChart(){
     let best=pts[0],bd=Infinity; for(const pt of pts){const dd=Math.abs(pt.ts-tt); if(dd<bd){bd=dd;best=pt;}}
     cross.setAttribute("x1",X(best.ts)); cross.setAttribute("x2",X(best.ts)); cross.setAttribute("opacity",1);
     let html="<b>"+new Date(best.ts*1000).toLocaleTimeString()+"</b>";
-    for(const s of SERIES){const v=best[s.key]; if(sane(v)) html+=`<br><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${cvar(s.css)}"></i> ${s.name}: <b>${v}°C</b>`;}
+    for(const s of tempSeries()){const v=best[s.key]; if(sane(v)) html+=`<br><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${cvar(s.css)}"></i> ${s.name}: <b>${v}°C</b>`;}
     tip.innerHTML=html; placeTip(tip, ev);
   });
   hit.addEventListener("mouseleave",()=>{tip.style.opacity=0; cross.setAttribute("opacity",0);});
@@ -4218,8 +4589,14 @@ function drawChart(){
    share a y-axis - a dual-axis chart implies a correlation that isn't there. */
 function drawPowerChart(){
   const svg=$("pchart"); if(!svg) return;
+  // one drawing unit = one CSS pixel, so the axis text is the size the CSS says
+  // however narrow the card is; hidden (0 wide) there is nothing to draw yet -
+  // the ResizeObserver below draws it the moment it gets a size
+  const box=svg.parentElement, PW=Math.round(box.clientWidth), PH=Math.round(box.clientHeight);
+  if(PW<60 || PH<60) return;
+  svg.setAttribute("viewBox", `0 0 ${PW} ${PH}`);
   svg.innerHTML="";
-  const PW=900, PH=150, m={t:12,r:20,b:24,l:44};
+  const m={t:12,r:12,b:24,l:40};
   const pts=powerData.filter(d=>d.ts && typeof d.power_w==="number" && isFinite(d.power_w) && d.power_w>=0 && d.power_w<10000);
   if(pts.length<2){ $("powerCard") && (document.getElementById("pchart").style.opacity=.35); return; }
   document.getElementById("pchart").style.opacity=1;
@@ -4228,7 +4605,7 @@ function drawPowerChart(){
   hi=Math.max(10, hi*1.15);
   const X=t=>m.l+(t-t0)/(t1-t0)*(PW-m.l-m.r);
   const Y=v=>PH-m.b-(v/hi)*(PH-m.t-m.b);
-  const step=niceStep(hi,4);
+  const step=niceStep(hi, Math.max(3, Math.min(6, Math.round((PH-m.t-m.b)/40))));
   for(let v=0; v<=hi; v+=step){
     svg.appendChild(el("line",{class:"grid-line",x1:m.l,y1:Y(v),x2:PW-m.r,y2:Y(v)}));
     const tx=el("text",{class:"axis-txt",x:m.l-6,y:Y(v)+4,"text-anchor":"end"}); tx.textContent=Math.round(v); svg.appendChild(tx);
@@ -4261,6 +4638,19 @@ function drawPowerChart(){
     placeTip(tip, ev);
   });
   hit.addEventListener("mouseleave",()=>{tip.style.opacity=0; cross.setAttribute("opacity",0);});
+}
+// drawn to its box, so a new box size (window, layout, the card appearing) is a redraw
+if(window.ResizeObserver){
+  const redrawOnResize = (id, draw) => {
+    let raf=0, size="";
+    new ResizeObserver(([e])=>{
+      const sz=Math.round(e.contentRect.width)+"x"+Math.round(e.contentRect.height);
+      if(sz===size) return;
+      size=sz; cancelAnimationFrame(raf); raf=requestAnimationFrame(draw);
+    }).observe($(id));
+  };
+  redrawOnResize("tchartWrap", drawChart);
+  redrawOnResize("pchartWrap", drawPowerChart);
 }
 
 $("ranges").addEventListener("click",e=>{
@@ -4676,7 +5066,7 @@ async function loadPrints(){
   // minute's timer must not quietly throw away the pages just loaded.
   const want = Math.max(histRows.length, HIST_PAGE);
   let d;
-  try{ d = await (await fetch(`/api/prints?limit=${want}&offset=0`)).json(); }
+  try{ d = await (await fetch(`/api/prints?limit=${want}&offset=0&${histQ()}`)).json(); }
   catch(_){ return; }
   histTotal = d.total ?? (d.prints||[]).length;
   renderPrints(d.prints||[], d.currency||"€");
@@ -4693,7 +5083,7 @@ async function loadOlderPrints(){
   let d = null;
   try{
     d = await (await fetch(
-      `/api/prints?limit=${HIST_PAGE}&offset=${histRows.length}`)).json();
+      `/api/prints?limit=${HIST_PAGE}&offset=${histRows.length}&${histQ()}`)).json();
   }catch(_){}
   btn.disabled = false; btn.textContent = was;
   histBusy = false;
@@ -4728,6 +5118,10 @@ function renderPrints(allRows, cur){
   // this refresh runs whatever view is on screen, so the idle panel's "last
   // print" stays current without a fetch of its own
   if(idleState && lastState) renderIdle(lastState.job || {}, lastState);
+  // the overview keeps its own list of every printer's recent prints (this one
+  // follows the history's printer filter); whatever changed this one - a print
+  // ending, renamed, deleted, the minute's poll - changed that one too
+  if(ovOn()) loadOvPrints();
   const tb = $("histTable").querySelector("tbody");
   if(!rows.length){
     // an older print the day filter points at may simply not be loaded yet -
@@ -4854,7 +5248,8 @@ function printRow(r, cur){
           <span class="drag-h" draggable="true" data-job="${esc(r.job_id)}"
             title="${t("drag onto a group to add it")}">⠿</span>
         </div></td>
-        <td style="color:var(--text-2);white-space:nowrap">${when}</td>
+        <td style="color:var(--text-2);white-space:nowrap">${when}${showPrinterChip()
+          ? `<div><span class="pl-chip" title="${t("printed on")}">${esc(r.printer_name || printerName(r.printer_id))}</span></div>` : ""}</td>
         <td class="nm" data-job="${r.job_id}" data-label="${esc(r.label)}" data-name="${esc(auto)}"
             title="${t("click to rename")}${r.name?" · "+t("slicer profile")+": "+esc(r.name):""}"><div class="nm-wrap">${
               mwB && mwB.cover ? `<img class="mw-thumb" src="${esc(mwB.cover)}" alt="" loading="lazy"
@@ -5021,6 +5416,7 @@ function detailRow(r, cur){
     <div>
       <h4>${t("Filing")}</h4>
       <div class="dl">
+        ${line("Printer", esc(r.printer_name || String(r.printer_id || "p1").toUpperCase()))}
         ${line("Group", r.pgroup ? esc(r.pgroup) : "—")}
         ${line("Slicer profile", r.name ? esc(r.name) : "—")}
       </div>
@@ -5330,10 +5726,46 @@ $("buyImportBtn").addEventListener("click", ()=>{
   $("buyImportBtn").textContent = t(open ? "− Hide the importer" : "+ Add an order");
   if(open) $("buyImport").scrollIntoView({behavior:"smooth", block:"nearest"});
 });
+// Which machine did what, over every print - the split is the point, so it
+// ignores the filter that narrows the rest of the page.
+function renderStatPrinters(rows, cur){
+  const show = rows.length > 1;
+  $("statPrintersCard").style.display = show ? "" : "none";
+  if(!show) return;
+  $("statPrinters").innerHTML = rows.map(b=>{
+    const done = b.finished + b.failed;
+    const sr = done ? Math.round(b.finished / done * 100) + " % ✓" : "";
+    return `<div class="row"><span class="k"><b>${esc(b.name)}</b></span>
+      <span class="v">${b.prints} ${t("prints")} · ${dec(b.print_seconds / 3600, 1)} h · ${
+        kgF(b.filament_g)} · ${dec(b.energy_wh / 1000, 2)} kWh · ${money(b.cost, cur)}${sr ? " · " + sr : ""}</span></div>`;
+  }).join("");
+}
+// Standby per printer: this month in a line, then the months the plug knows.
+function renderStandby(list, cur){
+  const kwh = wh => wh == null ? "—" : dec(wh / 1000, 2) + " kWh";
+  $("standbyCard").style.display = list.length ? "" : "none";
+  if(!list.length) return;
+  $("standbyBody").innerHTML = list.map(p=>{
+    const c = p.this_month || {};
+    const head = `<div class="row"><span class="k"><b>${esc(p.name)}</b> · ${t("this month")}</span>
+      <span class="v">${kwh(c.standby_wh)}${c.standby_cost != null ? " · " + money(c.standby_cost, cur) : ""}${
+        p.idle_avg_w != null ? ` · Ø ${dec(p.idle_avg_w, 1)} W ${t("idle")}` : ""}</span></div>`;
+    const rows = p.months.map(m=>`<tr><td>${esc(monLabel(m.month))}</td>
+      <td class="num">${kwh(m.plug_wh)}</td><td class="num">${kwh(m.print_wh)}</td>
+      <td class="num"><b>${kwh(m.standby_wh)}</b></td>
+      <td class="num">${m.standby_cost != null ? money(m.standby_cost, cur) : "—"}</td></tr>`).join("");
+    return head + `<table class="dtab" style="margin:6px 0 16px"><thead><tr><th>${t("Month")}</th>
+      <th class="num">${t("Plug total")}</th><th class="num">${t("Prints")}</th>
+      <th class="num">${t("Standby")}</th><th class="num">${t("Cost")}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }).join("");
+}
 async function loadStats(){
   let d;
-  try{ d = await (await fetch("/api/stats")).json(); }catch(_){ return; }
+  try{ d = await (await fetch("/api/stats" + (HIST_PRINTER ? "?" + histQ() : ""))).json(); }
+  catch(_){ return; }
   const cur=d.currency||"€", tt=d.totals||{};
+  renderStatPrinters(d.by_printer || [], cur);
+  renderStandby(d.standby || [], cur);
   statCur = cur; statDays = d.by_day || [];
   drawDayChart();
   const sr = tt.success_rate==null ? "—" : Math.round(tt.success_rate*100)+"%";
@@ -5455,7 +5887,7 @@ $("asgList").addEventListener("click", async e=>{
   try{
     d = await (await fetch("/api/ams/filament", {method:"POST",
       headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({slot, fkey: b.dataset.fkey})})).json();
+      body: JSON.stringify({slot, fkey: b.dataset.fkey, printer: PRINTER})})).json();
   }catch(_){}
   if(!d || !d.ok) toast(t("Could not set the slot.") + (d && d.error ? " ("+d.error+")" : ""), true);
   else toast(`${t("Slot")} ${slot} → ${d.type} #${d.color}`);
@@ -5613,7 +6045,8 @@ function leftCell(f){
 
 function filStatus(f){
   if(!f.loaded) return `<span style="color:var(--text-3)">—</span>`;
-  const where = f.external ? t("external") : t("Slot")+" "+f.slot;
+  const where = (f.loaded_on ? f.loaded_on + " · " : "")
+    + (f.external ? t("external") : t("Slot")+" "+f.slot);
   // -1 means the spool has no tag, so remaining is unknown, not empty
   const rem = (f.remain_pct!=null && f.remain_pct>=0)
     ? ` · ${f.remain_pct}%` + (f.grams_left!=null ? ` (${f.grams_left} g)` : "") : "";
@@ -6545,8 +6978,11 @@ const MNT_IC = {
 };
 async function loadMaint(data){
   let d = data;
-  if(!d){ try{ d = await (await fetch("/api/maintenance")).json(); }catch(_){ return; } }
-  $("maintMeta").textContent = `${d.recorded_hours} h ${t("of tracked printing")}`;
+  if(!d){ try{ d = await (await fetch(withPrinter("/api/maintenance"))).json(); }catch(_){ return; } }
+  $("maintNote").textContent = t("Bambu's {model} intervals are calendar-based (X/Y ~2 months, Z ~4 months); shown here as print-hours for ~3 h/day. Click an interval to adjust to your usage.")
+    .replace("{model}", d.model || printerName(d.printer));
+  $("maintMeta").textContent = (multiPrinter() ? printerName(d.printer) + " · " : "")
+    + `${d.recorded_hours} h ${t("of tracked printing")}`;
   $("maintWiki").href = d.url;
   // the three numbers that matter before the list: how many are due, how many
   // soon, and the hours everything is measured against
@@ -6580,7 +7016,8 @@ $("maintCard").addEventListener("click", async e=>{
   if(done){
     try{
       const r = await fetch("/api/maintenance/reset", {method:"POST",
-        headers:{"Content-Type":"application/json"}, body:JSON.stringify({key:done.dataset.key})});
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({key:done.dataset.key, printer: PRINTER})});
       loadMaint(await r.json());
     }catch(_){ loadMaint(); }
     return;
@@ -6594,7 +7031,7 @@ $("maintCard").addEventListener("click", async e=>{
     try{
       const r = await fetch("/api/maintenance/config", {method:"POST",
         headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({key:iv.dataset.key, interval_hours:hours})});
+        body:JSON.stringify({key:iv.dataset.key, interval_hours:hours, printer: PRINTER})});
       loadMaint(await r.json());
     }catch(_){ loadMaint(); }
   }
@@ -6624,7 +7061,7 @@ function rawHTML(v, covered, ind){
 }
 async function loadRaw(){
   try{
-    const r=await fetch("/api/raw");
+    const r=await fetch(withPrinter("/api/raw"));
     const j=await r.json();
     $("rawBox").innerHTML = rawHTML(j.data ?? {}, new Set(j.covered || []), 0);
   }catch(_){ $("rawBox").textContent = "(unavailable)"; }
@@ -6652,7 +7089,7 @@ $("ledBtn").addEventListener("click", async ()=>{
   const on = (lastState && lastState.lights && lastState.lights.chamber_light) === "on";
   try{
     await fetch("/api/led", {method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({mode: on ? "off" : "on"})});
+      body:JSON.stringify({mode: on ? "off" : "on", printer: PRINTER})});
   }catch(_){}   // server re-pushes state via SSE, which flips the button
 });
 
@@ -6662,7 +7099,7 @@ let fanBusy = false;   // true while a fan slider is being dragged (see render)
 async function printCtrl(body){
   try{
     const r = await fetch("/api/print/control", {method:"POST",
-      headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify({...body, printer: PRINTER})});
     const j = await r.json();
     if(!j.ok) alert(t("Command failed")+": "+(j.error||r.status));
   }catch(_){ alert(t("Command failed")); }
@@ -6703,16 +7140,18 @@ document.querySelectorAll(".temp-set").forEach(b=>
   b.addEventListener("click", ()=> setTempTarget(b.dataset.target)));
 
 /* ---------- live view (go2rtc relay) ---------- */
-let CAM = null;   // {enabled, api_port, src}
+let CAM = null;   // {enabled, api_port, src, streams: {printer id: stream}}
+// the chosen printer's stream; none for a printer whose camera is not relayed
+const camSrc = () => CAM && (CAM.streams ? CAM.streams[PRINTER] : CAM.src);
 function liveUrl(){
   // go2rtc runs beside the app on the same NAS host, different port
-  return `${location.protocol}//${location.hostname}:${CAM.api_port}/stream.html?src=${encodeURIComponent(CAM.src)}`;
+  return `${location.protocol}//${location.hostname}:${CAM.api_port}/stream.html?src=${encodeURIComponent(camSrc())}`;
 }
 function setLive(on){
   const f = $("liveFrame");
   if(!f) return;
   // lazy: only connect while the tab is open, so the camera isn't streamed 24/7
-  if(on && CAM && CAM.enabled){ if(f.src !== liveUrl()) f.src = liveUrl(); }
+  if(on && CAM && CAM.enabled && camSrc()){ if(f.src !== liveUrl()) f.src = liveUrl(); }
   else if(f.src){ f.removeAttribute("src"); }
 }
 (async ()=>{
@@ -6820,6 +7259,7 @@ function renderSettings(){
   for(const f of setSchema.settings) (byGroup[f.group] ||= []).push(f);
   // the connection is not a setting and cannot be edited here, but it is the
   // first thing anyone looks for once the config file is gone
+  // the server lists the overview ("Printers") and each printer's tab first
   const tabs = setSchema.groups.concat(setSchema.connection ? ["Database"] : [], ["Backup"]);
   if(!tabs.includes(setGroup)) setGroup = tabs[0];
   $("setTabs").innerHTML = tabs.map(g=>{
@@ -6827,21 +7267,38 @@ function renderSettings(){
     // than in the config file", which was worth pointing at while most values
     // came from the file; now that everything is stored, that marked every tab
     // and meant nothing. Unsaved edits are the thing you can lose by leaving.
-    const edited = (byGroup[g] || []).some(f=> setEdits.has(f.path));
-    return `<button data-group="${esc(g)}"${g===setGroup?' class="on"':''}>${t(g)}${
+    const edited = (byGroup[g === "Printers" ? "Plug account" : g] || []).some(f=> setEdits.has(f.path));
+    // a printer's own tab is named after the printer, which needs no translating
+    const label = (setSchema.group_labels || {})[g];
+    return `<button data-group="${esc(g)}"${g===setGroup?' class="on"':''}>${
+      label ? esc(label) : t(g === "Printers" ? "Printers & plugs" : g)}${
       edited ? '<span class="settab-dot"></span>' : ""}</button>`;
   }).join("");
   if(setGroup === "Database"){ renderConnection(); return; }
   if(setGroup === "Backup"){ renderBackup(); return; }
+  if(setGroup === "Printers"){ renderPrinterAdmin(); return; }
   $("setGroups").innerHTML = [setGroup].map(g=>`
     <div class="sub-sec">
-      ${byGroup[g].filter(visible).map(f=>`<div class="set-field${
+      ${byGroup[g].filter(visible).map(f=>`${
+          // a printer's tab holds its plug too; say where that part begins
+          /(^|\.)power\.enabled$/.test(f.path) ? `<h4 class="set-sub" id="plugAnchor">${t("Plug")}</h4>` : ""
+        }${fieldHtml(f)}`).join("")}
+    </div>`).join("");
+  const n = setEdits.size;
+  $("setMeta").textContent = n ? `${n} ${t(n===1 ? "unsaved change" : "unsaved changes")}` : "";
+  $("setSave").disabled = !n;
+}
+
+// One field with its note: the same on a tab and on the overview, where the
+// plugs' shared account is edited.
+function fieldHtml(f){
+  return `<div class="set-field${
           setEdits.has(f.path) ? " edited" : ""}${
           setEdits.get(f.path) === null ? " resetting" : ""}">${setField(
             setEdits.get(f.path) === null ? {...f, value: f.default, overridden: false} : f)}
         <div class="set-note">${[
             f.help ? esc(t(f.help)) : "",
-            f.live ? "" : `<b>${t("needs a restart")}</b>`,
+            needsRestart(f) ? `<b>${t("needs a restart")}</b>` : "",
             // A value is either one somebody set or the default the code
             // declares. After the wizard nearly everything is set, so saying so
             // on every row says nothing; the default is the state worth naming,
@@ -6855,12 +7312,138 @@ function renderSettings(){
               // placeholder already says whether a secret is set.
               : (hasDefault(f) ? `<span class="set-src">${t("default")}</span>` : ""),
           ].filter(Boolean).join(" · ")}</div>
-      </div>`).join("")}
-    </div>`).join("");
-  const n = setEdits.size;
-  $("setMeta").textContent = n ? `${n} ${t(n===1 ? "unsaved change" : "unsaved changes")}` : "";
-  $("setSave").disabled = !n;
+      </div>`;
 }
+
+/* Adding a printer needs only a name and a model, so one bought but not yet
+   delivered can be set up ahead: it sits in the list without connecting to
+   anything until its address, serial and access code are filled in on its own
+   tab. Removing one keeps its prints and its settings. */
+const PRINTER_MODELS = ["P2S", "X2D", "H2D", "H2S", "X1C", "X1E", "P1S", "P1P", "A1", "A1 mini"];
+// A printer or plug that is not running yet is started by the save itself
+// (app._ensure_workers), so only a change to one already running needs a restart.
+function needsRestart(f){
+  if(f.live) return false;
+  // the shared account is read when a plug starts: only one already on needs a restart
+  if(f.group === "Plug account")
+    return (setSchema.printers || []).some(p => (p.power || {}).enabled);
+  const m = /^printer:(.+)$/.exec(f.group || "");
+  const p = m && (setSchema.printers || []).find(x => x.id === m[1]);
+  if(!p) return true;
+  const rest = f.path.replace(/^printer\.[^.]+\./, "");
+  if(["ip", "serial", "access_code", "model"].includes(rest) && !p.configured) return false;
+  if(rest.startsWith("power.") && !(p.power || {}).enabled) return false;
+  return true;
+}
+// what the plug says right now: from the live state when there is one, else
+// from what the settings were loaded with
+function plugReading(p){
+  const live = (STATES[p.id] || {}).power;
+  const pw = {...(p.power || {}), ...(live || {})};
+  if(!(p.power || {}).enabled) return t("no plug set up");
+  if(pw.error) return t(pw.error === "not configured" ? "details missing" : pw.error);
+  if(pw.watts == null) return t("waiting for a reading");
+  return `${dec(pw.watts, 0)} W` + voltAmp(pw)
+    + (pw.today_wh != null ? ` · ${t("today")} ${dec(pw.today_wh / 1000, 2)} kWh` : "");
+}
+const PLUG_KIND = {tapo: "Tapo", mqtt: "MQTT"};
+// " · 231 V · 0,05 A" when the plug reports them (tapo 0.12.2 and up), else ""
+function voltAmp(pw){
+  return (pw.volts != null ? ` · ${dec(pw.volts, 0)} V` : "")
+       + (pw.amps != null ? ` · ${dec(pw.amps, 2)} A` : "");
+}
+/* The overview: every printer with what it is and how it is doing, every plug
+   with what it reads. Adding a printer needs only a name and a model, so one
+   bought but not yet delivered can be added ahead; it connects the moment its
+   address, serial and access code are saved on its own tab. A plug belongs to
+   a printer - its energy is what that printer's prints are charged with - so
+   adding one is switching it on for a printer. */
+function renderPrinterAdmin(){
+  const list = setSchema.printers || [];
+  const dl = rows => `<div class="dl">${rows.filter(Boolean).map(([k, v]) =>
+    `<span class="k">${t(k)}</span><span class="v">${v}</span>`).join("")}</div>`;
+  const printerCard = p => `<div class="pl-card">
+      <div class="pc-head"><span class="${printerDot(p)}"></span><b>${esc(p.name)}</b>${
+        p.model && p.model !== p.name ? `<span class="pc-model">${esc(p.model)}</span>` : ""}</div>
+      ${dl([
+        ["Status", esc(printerStatus(p))],
+        ["Printer IP", p.ip ? esc(p.ip) : "—"],
+        ["Serial", p.serial ? esc(p.serial) : "—"],
+        p.firmware ? ["Firmware", esc(p.firmware)] : null,
+        ["Plug", esc(p.power && p.power.enabled ? (PLUG_KIND[p.power.provider] || p.power.provider)
+                     + (p.power.where ? " · " + p.power.where : "") : t("none"))],
+      ])}
+      <div class="pc-acts">
+        <button class="wbtn pl-edit" type="button" data-tab="printer:${esc(p.id)}">${t("Edit")}</button>
+        ${p.primary ? "" : `<button class="wbtn pl-del" type="button" data-id="${esc(p.id)}"
+          data-name="${esc(p.name)}">${t("Remove")}</button>`}
+      </div>
+    </div>`;
+  const plugRow = p => {
+    const pw = p.power || {};
+    return `<div class="row"><span class="k"><span class="${pw.enabled ? (pw.error ? "dot off" : "dot on") : "dot idle"}"></span>
+        <b>${esc(p.name)}</b>${pw.enabled ? ` <span class="pc-model">${esc(PLUG_KIND[pw.provider] || pw.provider)}${
+          pw.model ? " " + esc(String(pw.model).toUpperCase()) : ""}${pw.where ? " · " + esc(pw.where) : ""}</span>` : ""}</span>
+      <span class="v">${esc(plugReading(p))}
+        <button class="wbtn ${pw.enabled ? "pl-edit" : "pl-plug"}" type="button" data-tab="printer:${esc(p.id)}"
+          data-plug="1">${t(pw.enabled ? "Edit" : "Add a plug")}</button></span></div>`;
+  };
+  $("setGroups").innerHTML = `<div class="sub-sec pl-admin">
+    <h4 class="set-sub">${t("Printers")}</h4>
+    <div class="pl-cards">${list.map(printerCard).join("")}</div>
+    <div class="pl-add">
+      <input id="plName" placeholder="${t("Name, e.g. P2S")}" maxlength="40">
+      <input id="plModel" list="plModels" placeholder="${t("Model")}" maxlength="20" value="P2S">
+      <datalist id="plModels">${PRINTER_MODELS.map(m=>`<option value="${esc(m)}">`).join("")}</datalist>
+      <button class="wbtn" type="button" id="plAdd">${t("Add a printer")}</button>
+    </div>
+    <div class="set-note" style="margin-top:8px">${t("A new printer gets its own tab: enter its address, serial and access code there once it has arrived and save - it connects at once. Removing a printer keeps its prints in the history.")}</div>
+    <h4 class="set-sub">${t("Plugs")}</h4>
+    <div class="rows">${list.map(plugRow).join("")}</div>
+    <div class="set-note" style="margin-top:8px">${t("Each plug belongs to a printer: what it measures is what that printer's prints are charged. A plug for another printer comes with that printer.")}</div>
+    <h4 class="set-sub">${t("Tapo account")}</h4>
+    ${(setSchema.settings || []).filter(f => f.group === "Plug account").map(fieldHtml).join("")}
+  </div>`;
+  $("setMeta").textContent = setEdits.size ? `${setEdits.size} ${
+    t(setEdits.size===1 ? "unsaved change" : "unsaved changes")}` : "";
+  $("setSave").disabled = !setEdits.size;
+}
+// open a printer's tab; `plug` scrolls to its plug, `addPlug` switches it on as
+// an unsaved edit, so the fields appear and a save is all that is left
+function openPrinterTab(tab, plug, addPlug){
+  if(addPlug){
+    const f = (setSchema.settings || []).find(x => x.group === tab && /(^|\.)power\.enabled$/.test(x.path));
+    if(f) setEdits.set(f.path, true);
+  }
+  setGroup = tab;
+  localStorage.setItem("bambu-setgroup", setGroup);
+  renderSettings();
+  if(plug){ const a = $("plugAnchor"); if(a) a.scrollIntoView({behavior:"smooth", block:"start"}); }
+  if(addPlug) toast(t("Enter the plug's details, then save."));
+}
+$("setGroups").addEventListener("click", async e=>{
+  const edit = e.target.closest(".pl-edit, .pl-plug");
+  if(edit){ openPrinterTab(edit.dataset.tab, !!edit.dataset.plug, edit.classList.contains("pl-plug")); return; }
+  const add = e.target.closest("#plAdd");
+  const del = e.target.closest(".pl-del");
+  if(!add && !del) return;
+  let d = null;
+  try{
+    if(add){
+      d = await (await fetch("/api/printers/add", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({name: $("plName").value.trim(), model: $("plModel").value.trim()})})).json();
+    } else {
+      if(!confirm(`${del.dataset.name}: ${t("remove this printer? Its prints stay in the history.")}`)) return;
+      d = await (await fetch("/api/printers/remove", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({id: del.dataset.id})})).json();
+    }
+  }catch(_){}
+  if(!d || !d.ok){ toast(t("That did not work.") + (d && d.error ? " (" + d.error + ")" : ""), true); return; }
+  toast(add ? t("Printer added - enter its address, serial and access code on its tab.") : t("Printer removed."));
+  await loadSettings();
+  if(add) openPrinterTab("printer:" + d.id);
+  loadPrinters();
+});
 
 const BACKEND_LABEL = {mariadb: "MariaDB", mysql: "MySQL", sqlite: "SQLite"};
 
@@ -6907,7 +7490,7 @@ async function loadDrive(refresh){
     `<div class="none" style="padding:10px 0">${t("Reading the drive…")}</div>`;
   meta.textContent = t("Reading the drive…");
   let d = null;
-  try{ d = await (await fetch("/api/storage" + (refresh ? "?refresh=1" : ""))).json(); }
+  try{ d = await (await fetch(withPrinter("/api/storage" + (refresh ? "?refresh=1" : "")))).json(); }
   catch(_){}
   driveBusy = false;
   if(!d){
@@ -7199,14 +7782,59 @@ $("setSave").addEventListener("click", async ()=>{
     toast(t("Could not save the settings.") + " (" + why + ")", true);
     return;
   }
-  toast(t("Settings saved") + ` · ${d.saved.length}`);
+  toast(t("Settings saved") + ` · ${d.saved.length}` + (d.started && Object.keys(d.started).length
+    ? " · " + t("connection started") : ""));
+  if(d.started && Object.keys(d.started).length) loadPrinters();
   if(d.restart_needed.length)
     $("setFootnote").innerHTML = `<b>${t("Restart the app for these to take effect")}:</b> `
-      + d.restart_needed.map(esc).join(", ");
+      + d.restart_needed.map(esc).join(", ")
+      + ` <button class="wbtn ack-btn" data-restart>${esc(t("Restart now"))}</button>`;
   else
     $("setFootnote").textContent = "";
   await loadSettings();
 });
+
+/* Restart: for the settings marked "needs a restart". exec keeps the PID, so
+   the page cannot watch for the old process to go - it asks /api/settings until
+   a different `boot` answers, then reloads into the new one. */
+async function restartApp(){
+  const busy = Object.values(STATES).some(s => BUSY_STATES.includes((s && s.job || {}).state_label));
+  if(!confirm([t("Restart the app now? The dashboard is gone for a few seconds."),
+               busy ? t("A print is running: the printer carries on, and the app picks the job back up.") : "",
+               setEdits.size ? t("Unsaved changes on this page are lost.") : ""]
+              .filter(Boolean).join("\n\n"))) return;
+  const btns = document.querySelectorAll("#setRestart, [data-restart]");
+  btns.forEach(b => b.disabled = true);
+  let d = null;
+  try{ d = await (await fetch("/api/restart", {method:"POST"})).json(); }catch(_){}
+  if(!d || !d.ok){
+    btns.forEach(b => b.disabled = false);
+    toast(t("Could not restart the app.") + (d && d.error ? " (" + d.error + ")" : ""), true);
+    return;
+  }
+  $("setRestart").textContent = t("Restarting…");
+  const until = Date.now() + 60000;
+  while(Date.now() < until){
+    await new Promise(r => setTimeout(r, 1000));
+    try{
+      const s = await (await fetch("/api/settings", {cache:"no-store"})).json();
+      if(s.boot && s.boot !== d.boot){
+        sessionStorage.setItem("bambu-restarted", "1");
+        location.reload();
+        return;
+      }
+    }catch(_){}                 // still down: keep asking
+  }
+  $("setRestart").textContent = t("Restart app");
+  btns.forEach(b => b.disabled = false);
+  toast(t("The app has not come back. Look at app.log on the server."), true);
+}
+$("setRestart").addEventListener("click", restartApp);
+$("setFootnote").addEventListener("click", e => { if(e.target.closest("[data-restart]")) restartApp(); });
+if(sessionStorage.getItem("bambu-restarted")){
+  sessionStorage.removeItem("bambu-restarted");
+  setTimeout(() => toast(t("App restarted")), 300);
+}
 
 /* ---------- MakerWorld ----------
    Browse and search, and a model's page: both come from /api/mw/*, which reads
@@ -7530,7 +8158,7 @@ async function mwOpen(id, fromHash){
     <div class="mw-empty">${t("Loading…")}</div>`;
   window.scrollTo(0, 0);
   try{
-    const d = (await mwJson("/api/mw/design/" + id)).design;
+    const d = (await mwJson(withPrinter("/api/mw/design/" + id))).design;
     if(location.hash !== h) return;          // navigated away meanwhile
     mw.detail = d;
     mwRenderDetail();
@@ -7742,12 +8370,285 @@ function mwBriefBlock(r, url){
   </div>`;
 }
 
+/* ---------- the overview ----------
+   Every printer at a glance: a tab of its own under Printer, with one printer
+   as with several. A strip across the top adds them up - what is printing,
+   what finishes next, what they draw, what today has made - then a card per
+   printer, drawn from the same /events frames as everything else: every
+   printer's state is already in STATES. Display only: the controls stay on a
+   printer's own Now page, which a click on its card opens, so nothing here can
+   pause or stop the wrong machine. A card's body is redrawn as frames arrive
+   (only when what it shows changed); the click lands on a button laid over it
+   that is never replaced, so a redraw cannot swallow it. */
+const ovOn = () => VIEW.sec === "printer" && VIEW.view === "all";
+// The recent prints of every printer, for "last print", "running since" and
+// "today". Fetched for the overview itself: the history's own list follows
+// that page's printer filter and would leave the other printers' cards blank.
+let ovPrints = [], ovCur = "€", ovPrintsAt = 0, ovPrintsBusy = false;
+const ovJobKey = {};            // printer id -> its job's "task|state", last seen
+async function loadOvPrints(){
+  if(ovPrintsBusy) return;
+  ovPrintsBusy = true;
+  try{
+    const d = await (await fetch("/api/prints?limit=60")).json();
+    ovPrints = d.prints || []; ovCur = d.currency || ovCur; ovPrintsAt = Date.now();
+  }catch(_){}
+  ovPrintsBusy = false;
+  if(ovOn()) buildOverview();
+}
+const ovIsToday = ts => !!ts && new Date(ts*1000).toDateString() === new Date().toDateString();
+const ovGrams = r => r.filament_g_manual != null ? r.filament_g_manual : r.filament_g;
+const ovHm = ts => new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+const ovOnline = (p, s) => !!(p.configured && s && s.connected && s.stream_enabled !== false);
+
+function buildOverview(){
+  const grid = $("ovGrid");
+  const ids = PRINTERS_LIST.map(p => p.id + ":" + p.name).join(",") + "|" + LANG;
+  if(grid.dataset.ids !== ids){
+    grid.dataset.ids = ids;
+    grid.innerHTML = PRINTERS_LIST.map(p=>
+      `<article class="card ov-card" data-ov="${esc(p.id)}">
+         <div class="ov-body"></div>
+         <button class="ov-hit" type="button" data-printer="${esc(p.id)}"
+           aria-label="${esc(p.name + " · " + t("show details"))}"></button>
+       </article>`).join("");
+  }
+  grid.classList.toggle("one", PRINTERS_LIST.length === 1);
+  PRINTERS_LIST.forEach(p => updateOverviewCard(p.id));
+}
+function updateOverviewCard(id){
+  // a print that starts or ends changes the history lines on the card
+  const j = (STATES[id] && STATES[id].job) || {};
+  const key = (j.task_id || "") + "|" + (j.state || "");
+  const changed = id in ovJobKey && ovJobKey[id] !== key;
+  ovJobKey[id] = key;
+  if(changed) ovPrintsAt = 0;          // stale: fetched again when the overview shows
+  if(!ovOn()) return;
+  if(changed) loadOvPrints();
+  const card = $("ovGrid").querySelector(`[data-ov="${CSS.escape(id)}"]`);
+  const p = PRINTERS_LIST.find(x => x.id === id);
+  if(card && p){
+    const body = card.querySelector(".ov-body");
+    const html = ovBody(p, STATES[id]);
+    if(body._html !== html){ body._html = html; body.innerHTML = html; }
+  }
+  const sum = $("ovSum"), sh = ovSum();
+  if(sum._html !== sh){ sum._html = sh; sum.innerHTML = sh; }
+}
+
+// The strip: what all printers add up to. Each figure only when there is
+// something to say - no "next to finish" with nothing printing.
+function ovSum(){
+  const all = PRINTERS_LIST.map(p => ({p, s: STATES[p.id]}));
+  const on = all.filter(({p, s}) => ovOnline(p, s));
+  const busy = on.filter(({s}) => BUSY_STATES.includes((s.job || {}).state_label));
+  const items = [];
+  // how many print, and what the others are doing
+  const rest = all.filter(x => !busy.includes(x)).map(({p}) => p.name + ": " + printerStatus(p));
+  items.push([`${busy.length} ${t("of")} ${all.length}`, t("Printing now"), rest.join(" · ")]);
+  // which print finishes next, and when
+  const timed = busy.filter(({s}) => s.job.remaining_min > 0)
+    .sort((a, b) => a.s.job.remaining_min - b.s.job.remaining_min);
+  if(timed.length){
+    const {p, s} = timed[0];
+    items.push([fmtEnd(s.job.remaining_min), t("Next to finish"),
+      `${p.name} · ${t("in")} ${fmtEta(s.job.remaining_min)}`]);
+  }
+  // what the plugs read, now and today
+  const pws = on.map(({s}) => s.power || {});
+  const watts = pws.filter(w => w.watts != null);
+  const wh = pws.filter(w => w.today_wh != null);
+  if(watts.length || wh.length)
+    items.push([watts.length ? Math.round(watts.reduce((a, w) => a + w.watts, 0)) + " W" : "—",
+      t("Power now"), wh.length
+        ? `${dec(wh.reduce((a, w) => a + w.today_wh, 0) / 1000, 2)} kWh ${t("today")}` : ""]);
+  // what the prints running now have cost so far, and will
+  const costs = busy.map(({s}) => s.job.live_cost).filter(c => c && c.so_far != null);
+  if(costs.length){
+    const cur = costs[0].currency || ovCur;
+    const proj = costs.every(c => c.projected != null)
+      ? `≈ ${money(costs.reduce((a, c) => a + c.projected, 0), cur)} ${t("at the end")}` : "";
+    items.push([money(costs.reduce((a, c) => a + c.so_far, 0), cur), t("Running prints so far"), proj]);
+  }
+  // what today has made, finished prints only
+  const today = ovPrints.filter(r => ovIsToday(r.ended_at));
+  const secs = today.reduce((a, r) => a + (r.started_at ? r.ended_at - r.started_at : 0), 0);
+  const grams = today.reduce((a, r) => a + (ovGrams(r) || 0), 0);
+  items.push([`${today.length} ${t(today.length === 1 ? "print" : "prints")}`, t("Finished today"),
+    today.length ? [fmtDur(Date.now()/1000 - secs), grams ? kgF(grams) : ""].filter(Boolean).join(" · ") : ""]);
+  return items.map(([v, k, sub]) =>
+    `<div><div class="meta-val">${esc(v)}</div><div class="meta-label">${esc(k)}</div>${
+      sub ? `<div class="ov-sub">${esc(sub)}</div>` : ""}</div>`).join("");
+}
+
+// A finished print in two lines: what it was, then when, how long, how much.
+function ovLast(r){
+  const name = r.label || r.design_title || r.name || "—";
+  const when = new Date(r.ended_at*1000).toLocaleString([], {day:"2-digit", month:"2-digit",
+    hour:"2-digit", minute:"2-digit"});
+  const g = ovGrams(r);
+  const bits = [when, r.started_at ? fmtDur(r.started_at, r.ended_at) : null,
+    g ? kgF(g) : null, r.total_cost != null ? money(r.total_cost, ovCur) : null].filter(Boolean);
+  const fail = r.final_state === "FAILED" ? ` <span class="ov-fail">${esc(t("Failed"))}</span>` : "";
+  return `<div class="ov-sub">${esc(t("Last print"))}: <b>${esc(name)}</b>${fail}</div>
+    <div class="ov-since">${esc(bits.join(" · "))}</div>`;
+}
+function ovFacts(facts){
+  return facts.length ? `<div class="ov-sec ov-facts">${facts.map(([k, v])=>
+    `<div><div class="meta-val" title="${esc(v)}">${esc(v)}</div><div class="meta-label">${esc(k)}</div></div>`).join("")}</div>` : "";
+}
+
+function ovBody(p, s){
+  const j = (s && s.job) || {};
+  const label = j.state_label || "Unknown";
+  const col = `var(${STATE_TOKEN[label] || "--text-3"})`;
+  const busy = BUSY_STATES.includes(label);
+  const online = ovOnline(p, s);
+  const warns = ((s && s.hms) || []).filter(h => !h.acked).length;
+  const mine = ovPrints.filter(r => (r.printer_id || "p1") === p.id);
+  const last = mine.find(r => r.ended_at);
+  const head = `<div class="ov-head">
+      <span class="${printerDot(p)}"></span>
+      <h3 class="ov-name">${esc(p.name)}</h3>
+      ${p.model && p.model !== p.name ? `<span class="ov-model">${esc(p.model)}</span>` : ""}
+      <span class="ov-flags">
+        ${warns ? `<span class="ov-warn" title="${esc(t("Health warnings"))}">⚠ ${warns}</span>` : ""}
+        ${online && busy ? `<span class="statepill" style="color:${col}">${esc(t(label))}</span>` : ""}
+      </span></div>`;
+  // offline, stream off, not set up, or no frame yet: say so, and no figures -
+  // from a machine that is not talking they would be old ones. Its last print
+  // comes from the history, so that one still holds.
+  if(!online)
+    return head + `<div class="ov-big" style="color:var(--text-3)">${esc(printerStatus(p))}</div>`
+      + (last ? `<div style="margin-top:12px">${ovLast(last)}</div>` : "");
+
+  let top, facts;
+  if(busy){
+    const pct = j.percent != null ? j.percent : 0;
+    const name = j.label || j.design_title || j.name || "—";
+    const run = mine.find(r => !r.ended_at);
+    const since = run && run.started_at ? `<div class="ov-since">${esc(t("Started"))} <b>${
+      esc(ovHm(run.started_at))}</b> · ${esc(t("running for"))} <b>${esc(fmtDur(run.started_at))}</b></div>` : "";
+    // what the machine is doing within the print, when it is not just printing
+    const stage = j.state === "RUNNING" && j.stage && j.stage_id > 0
+      ? `<div class="ov-sub">${esc(t("Now"))}: <b>${esc(t(j.stage))}</b></div>` : "";
+    top = `<div class="ov-job" title="${esc(name)}">${esc(name)}</div>${since}
+      <div class="ov-prog">
+        <span class="ov-pct">${Math.round(pct)}<span class="u">%</span></span>
+        <div class="ov-eta">
+          <div>${esc(t("Remaining"))} <b>${esc(fmtEta(j.remaining_min))}</b></div>
+          <div>${esc(t("Ends"))} <b>${esc(fmtEnd(j.remaining_min))}</b></div>
+        </div>
+      </div>
+      <div class="bar"><span class="fill" style="width:${Math.max(0, Math.min(100, pct))}%;background:${col}"></span></div>
+      ${stage}`;
+    const fc = j.fil_changes, sl = j.slice || {}, sp = s.speed || {}, fan = (s.fans || {}).cooling;
+    facts = [
+      j.layer != null && j.total_layers ? [t("Layer"), `${j.layer} / ${j.total_layers}`] : null,
+      sl.layer_h ? [t("Layer height"), dec(sl.layer_h, 2) + " mm"] : null,
+      fc && (fc.total || fc.done) ? [t("Filament changes"),
+        fc.total != null ? `${fc.done} / ${fc.total}` : String(fc.done)] : null,
+      sp.level && sp.level !== "?" ? [t("Speed"), t(sp.level)] : null,
+      fan != null ? [t("Part cooling"), fan + " %"] : null,
+    ].filter(Boolean);
+  } else {
+    top = `<div class="ov-big" style="color:${col}">${esc(t(label === "Idle" ? "Ready" : label))}</div>`
+      + (last ? `<div style="margin-top:10px">${ovLast(last)}</div>` : "");
+    // what this printer has made today
+    const today = mine.filter(r => ovIsToday(r.ended_at));
+    const secs = today.reduce((a, r) => a + (r.started_at ? r.ended_at - r.started_at : 0), 0);
+    const grams = today.reduce((a, r) => a + (ovGrams(r) || 0), 0);
+    facts = [[t("Prints today"), String(today.length)]];
+    if(secs) facts.push([t("Print time today"), fmtDur(Date.now()/1000 - secs)]);
+    if(grams) facts.push([t("Filament today"), kgF(grams)]);
+  }
+
+  const er = s.errors || {};
+  const errs = [er.print_error && "error " + er.print_error, er.mc_code && "mc " + er.mc_code,
+                er.fail_reason && "reason " + er.fail_reason].filter(Boolean);
+  const err = errs.length ? `<div class="errbar">⚠ ${esc(errs.join(" · "))}</div>` : "";
+
+  // temperatures: what each heater is at, and what it is heading for when it is on
+  const tp = s.temps || {}, nz = tp.nozzles || [];
+  const tcell = (css, lbl, cur, tgt) => cur == null ? "" :
+    `<div class="ov-t"><i class="tsw" style="background:var(${css})"></i><span class="ov-tl">${esc(lbl)}</span><b>${
+      Math.round(cur)}°</b>${tgt > 0 ? `<span class="ov-tt">/ ${Math.round(tgt)}°</span>` : ""}</div>`;
+  const temps = nz.map((n, i)=> tcell(i ? "--s-noz1" : "--s-noz0",
+                         nz.length > 1 ? t(n.label || "Nozzle " + (i + 1)) : t("Nozzle"), n.temp, n.target)).join("")
+    + (tp.bed ? tcell("--s-bed", t("Bed"), tp.bed.cur, tp.bed.target) : "")
+    + (tp.chamber ? tcell("--s-chamber", t("Chamber"), tp.chamber.cur, tp.chamber.target) : "");
+
+  // filament: what it is feeding from while it prints, then every spool with
+  // what is left on it, and how the AMS itself is doing
+  const ams = s.ams || {};
+  const trays = amsTrays(s).filter(tr => !tr._ext || tr.type);
+  // no AMS slot feeding while it prints, and a spool on the external holder:
+  // that is the one printing (a P2S without an AMS has nothing else)
+  const ext = trays.filter(tr => tr._ext);
+  const act = activeTray(s) || (busy && ext.length === 1 ? ext[0] : null);
+  const isAct = tr => !!act && (tr === act || (!tr._ext && tr._global === act._global));
+  const units = ams.units || [];
+  const ameta = [];
+  units.forEach((u, i)=>{
+    const tag = units.length > 1 ? "AMS " + String.fromCharCode(65 + i) + " " : "";
+    if(u.humidity_pct != null) ameta.push(tag + t("humidity") + " " + u.humidity_pct + "%");
+    if(u.drying && u.drying.active) ameta.push(tag + t("drying") + " " + u.drying.minutes_left + " " + t("min"));
+  });
+  if(ams.changing) ameta.push(`${t("switching slot")} ${(ams.active_tray ?? 0) + 1} → ${(ams.tray_target ?? 0) + 1}`);
+  const loaded = trays.filter(tr => tr.type).length;
+  const spool = tr => {
+    // the external holder has no way to weigh its spool and reports 0: unknown,
+    // not empty
+    const known = tr.remain_pct != null && (tr._ext ? tr.remain_pct > 0 : tr.remain_pct >= 0);
+    return `<div class="ov-sp${tr.type ? "" : " empty"}${isAct(tr) ? " on" : ""}" title="${esc(trayTitle(tr))}"${
+        tr.type ? ` style="--fc:${esc(tr.color || "var(--text-3)")}"` : ""}>
+        <span class="lvl">${tr.type ? `<i style="height:${known ? tr.remain_pct : 100}%"></i>` : ""}</span>
+        <b>${esc(tr.type || "—")}</b><span>${esc(tr._label)}${known ? " · " + tr.remain_pct + "%" : ""}</span></div>`;
+  };
+  const fil = trays.length || act ? `<div class="ov-fil">
+      <span class="ov-chip">${busy && act ? filChip(act)
+        : `<span class="ov-tl">${esc(t("Filament"))}</span> · ${loaded} ${esc(t("spools loaded"))}`}</span>
+    </div>${ameta.length ? `<div class="ov-ams-meta">${esc(ameta.join(" · "))}</div>` : ""}
+    ${trays.length ? `<div class="ov-spools">${trays.map(spool).join("")}</div>` : ""}` : "";
+
+  // power, and while it prints what the job has used and cost so far, and will
+  const pw = s.power || {}, c = busy ? j.live_cost : null, cur = (c && c.currency) || ovCur;
+  const figs = [];
+  if(pw.watts != null) figs.push([t("Power"), Math.round(pw.watts) + " W"]);
+  if(c && c.so_far != null) figs.push([t("So far"), money(c.so_far, cur)]);
+  if(c && c.projected != null) figs.push([t("Projected at the end"), money(c.projected, cur)]);
+  if(c && c.grams_total != null) figs.push([t("Material"),
+    (c.grams_so_far != null ? `${Math.round(c.grams_so_far)} / ` : "") + Math.round(c.grams_total) + " g"]);
+  if(c && c.energy_wh != null) figs.push([t("Energy"), dec(c.energy_wh / 1000, 2) + " kWh"]);
+  if(!busy && pw.today_wh != null) figs.push([t("today"), dec(pw.today_wh / 1000, 2) + " kWh"]);
+  const money_ = figs.length ? `<div class="ov-figs">${figs.map(([k, v])=>
+    `<div><div class="meta-val">${esc(v)}</div><div class="meta-label">${esc(k)}</div></div>`).join("")}</div>` : "";
+
+  // the machine itself: nozzle size, Wi-Fi, a waiting firmware update
+  const pr = s.printer || {}, mc = s.machine || {};
+  const dia = nz.map(n => n.diameter).filter(d => d != null);
+  const foot = [
+    dia.length ? `${esc(t("Nozzle"))} <b>${esc(dia.map(d => dec(d, 1)).join(" / "))} mm</b>` : "",
+    pr.wifi_dbm != null ? `${esc(t("Wi-Fi"))} <b>${esc(pr.wifi_dbm)} dBm</b>` : "",
+    mc.firmware_update ? `<span class="upd">${esc(t("Firmware update"))} ${esc(mc.firmware_update)}</span>` : "",
+  ].filter(Boolean);
+
+  return head + top + err
+    + ovFacts(facts)
+    + (temps ? `<div class="ov-sec ov-temps">${temps}</div>` : "")
+    + (fil ? `<div class="ov-sec">${fil}</div>` : "")
+    + (money_ ? `<div class="ov-sec">${money_}</div>` : "")
+    + (foot.length ? `<div class="ov-sec ov-foot">${foot.map(f => `<span>${f}</span>`).join("")}</div>` : "");
+}
+
 /* ---------- navigation ----------
    Four sections, each with its own views. One map drives the second-level bar,
    the routing and the address bar, so a view cannot exist in one and be missing
    from another. The hash makes every view linkable and the back button work. */
 const NAV = {
-  printer:  [["now","Now"], ["machine","Hardware"], ["drive","USB drive"], ["raw","Raw data"]],
+  // the overview first: a click on the section lands on it. "all" is its old
+  // name in links and bookmarks, so it stays the key
+  printer:  [["all","Overview"], ["now","Now"], ["machine","Hardware"], ["drive","USB drive"], ["raw","Raw data"]],
   prints:   [["history","History"], ["statistics","Statistics"]],
   filament: [["inventory","Inventory"], ["purchases","Purchases"]],
   workshop: [["maintenance","Maintenance"], ["notes","Notes"]],
@@ -7765,11 +8666,16 @@ const SEC_LABEL = {printer:"Printer", prints:"Prints", filament:"Filament", work
 const SEC_CRUMB = {makerworld:"Discover", settings:"App", live:"Printer"};
 // sections with no button in the masthead
 const NAV_HIDDEN = new Set(["settings"]);
+// views with no entry of their own in NAV, reached some other way (t_layout
+// checks that something routes to each). None at the moment: the overview,
+// which used to stand in for "Now" with several printers, is a tab of its own.
+const VIEWS_OFF_NAV = new Set([]);
 // what to (re)load when a view comes on screen
 const ON_SHOW = {
   // charts keep fixed viewBox coordinates while hidden, but a redraw after the
   // view is visible keeps their hover geometry honest
   "printer/now":        ()=>{ drawChart(); drawPowerChart(); },
+  "printer/all":        ()=>{ buildOverview(); if(Date.now() - ovPrintsAt > 30000) loadOvPrints(); },
   "printer/drive":      ()=>{ loadDrive(); },
   "prints/history":     ()=>{ loadPrints(); loadStats(); },
   "prints/statistics":  ()=>{ loadStats(); },
@@ -7785,35 +8691,48 @@ function go(sec, view, replace){
   // Live exists only when a camera is configured, so a stored view or a pasted
   // link pointing at it must land somewhere real instead of on a blank page
   if(sec === "live" && !(CAM && CAM.enabled)) sec = "printer";
-  if(!NAV[sec].some(v => v[0] === view)) view = NAV[sec][0][0];
+  if(!VIEWS_OFF_NAV.has(sec + "/" + view) && !NAV[sec].some(v => v[0] === view)) view = NAV[sec][0][0];
   VIEW.sec = sec; VIEW.view = view;
   const key = sec + "/" + view;
 
   // a view button is "on" for its own view, a section title for its section
+  const navView = view;
   document.querySelectorAll("#sections button").forEach(b=>{
-    const on = b.dataset.sec === sec && (!b.dataset.view || b.dataset.view === view);
+    const on = b.dataset.sec === sec && (!b.dataset.view || b.dataset.view === navView);
     b.classList.toggle("on", on);
     if(b.dataset.view) b.toggleAttribute("aria-current", on);
   });
   $("settingsBtn").classList.toggle("on", sec === "settings");
   // the page head: which section, and which view of it. One-view sections are
   // named by the section alone.
-  const vLabel = (NAV[sec].find(v => v[0] === view) || NAV[sec][0])[1];
+  const vLabel = (NAV[sec].find(v => v[0] === navView) || NAV[sec][0])[1];
   const single = NAV[sec].length < 2;
   $("crumb").dataset.i18n = single ? (SEC_CRUMB[sec] || "") : SEC_LABEL[sec];
   $("pageTitle").dataset.i18n = single ? SEC_LABEL[sec] : vLabel;
   $("crumb").textContent = t($("crumb").dataset.i18n);
   $("pageTitle").textContent = t($("pageTitle").dataset.i18n);
+  // the pages about one machine say which one, once there is a choice
+  if(multiPrinter() && (sec === "printer" || sec === "live" || key === "workshop/maintenance"))
+    $("crumb").textContent = ($("crumb").textContent ? $("crumb").textContent + " · " : "")
+      + (key === "printer/all" ? t("All printers") : printerName(PRINTER));
   // a section with a single view has nothing to choose between, so it gets no
   // second-level bar rather than a bar with one entry in it
   $("subnav").innerHTML = NAV[sec].length < 2 ? "" :
     NAV[sec].map(([v,label])=>
-      `<button data-view="${v}"${v===view?' class="on"':''} data-i18n="${label}">${t(label)}</button>`
+      `<button data-view="${v}"${v===navView?' class="on"':''} data-i18n="${label}">${t(label)}</button>`
     ).join("") + `<span class="sub-note" id="subNote"></span>`;
+  // history and statistics: all printers, or one - in the top bar, which both
+  // a desk and a phone show (the subnav is the phone's alone)
+  const hps = $("histPrinterSeg");
+  hps.hidden = !(sec === "prints" && multiPrinter());
+  hps.innerHTML = hps.hidden ? "" : [{id: "", name: t("All printers")}].concat(PRINTERS_LIST)
+    .map(p=>`<button type="button" data-hp="${esc(p.id)}"${
+      p.id === HIST_PRINTER ? ' class="on"' : ""}>${esc(p.name)}</button>`).join("");
   $("subnav").classList.toggle("empty", NAV[sec].length < 2);
   document.querySelectorAll(".view").forEach(p=>
     p.classList.toggle("on", p.id === "v-" + sec + "-" + view));
 
+  markPrinterPickers();
   localStorage.setItem("bambu-view", key);
   const hash = "#" + key;
   if(location.hash !== hash) history[replace ? "replaceState" : "pushState"](null, "", hash);
@@ -7834,13 +8753,25 @@ $("subnav").addEventListener("click", e=>{
   const b = e.target.closest("button");
   if(b) go(VIEW.sec, b.dataset.view);
 });
+$("histPrinterSeg").addEventListener("click", e=>{
+  const b = e.target.closest("[data-hp]");
+  if(!b) return;
+  HIST_PRINTER = b.dataset.hp;
+  localStorage.setItem("bambu-hist-printer", HIST_PRINTER);
+  $("histPrinterSeg").querySelectorAll("button").forEach(x=>
+    x.classList.toggle("on", x.dataset.hp === HIST_PRINTER));
+  histRows = [];             // a different set of prints, from its first page
+  loadPrints(); loadStats();
+});
 addEventListener("hashchange", ()=>{
   const [s,v] = location.hash.replace(/^#/, "").split("/");
   if(s && (s !== VIEW.sec || v !== VIEW.view)) go(s, v, true);
 });
 (function(){
-  const from = location.hash.replace(/^#/, "") || localStorage.getItem("bambu-view") || "printer/now";
-  const [s,v] = from.split("/");
+  // a link or a reload names the page exactly; the app opened afresh comes
+  // back to the page it was left on, the very first time to the overview
+  const hash = location.hash.replace(/^#/, "");
+  const [s,v] = (hash || localStorage.getItem("bambu-view") || "printer/all").split("/");
   go(s, v, true);
 })();
 
@@ -7867,8 +8798,22 @@ $("healthPanel").addEventListener("click", e=>{
 });
 
 /* ---------- live stream ---------- */
+$("printerList").addEventListener("click", onPrinterClick);
+$("printerSeg").addEventListener("click", onPrinterClick);
+// a card on the overview opens its printer's Now page
+$("ovGrid").addEventListener("click", onPrinterClick);
+loadPrinters();
 const es=new EventSource("/events");
-es.onmessage=e=>{ try{ render(JSON.parse(e.data)); }catch(_){} };
+// one stream for all printers: each state says whose it is; only the chosen
+// printer's is drawn, the others only update their line in the rail
+es.onmessage=e=>{ try{
+  const s = JSON.parse(e.data);
+  const id = s.printer_id || "p1";
+  STATES[id] = s;
+  if(id === PRINTER) render(s);
+  updatePrinterList();
+  updateOverviewCard(id);
+}catch(_){} };
 es.onerror=()=>{ $("conn").className="dot off"; $("connText").textContent="reconnecting…"; };
 </script>
 </body>
