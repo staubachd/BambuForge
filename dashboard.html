@@ -537,11 +537,17 @@
   /* nearly-used spool: flag it and offer the reorder link right there */
   .spool.low{border-color:var(--warn)}
   .tag-low{color:var(--warn); background:var(--warn-soft)}
+  /* one line per place a filament is reported - three tags side by side ran
+     the table off the right edge */
+  .fil-status{white-space:nowrap}
+  .fil-place{display:block; white-space:nowrap}
+  .fil-place + .fil-place{margin-top:3px}
   .tag-new{color:var(--good); background:var(--good-soft)}
   .spool-tags{display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:6px}
   .spool-tags:empty{display:none}
   .reorder{font-size:11px; font-weight:650; color:var(--accent); text-decoration:none; white-space:nowrap}
   .reorder:hover{text-decoration:underline}
+  .reorder-ico{display:inline-flex; padding:2px}
   .assign-btn{font:inherit; font-size:10px; font-weight:700; letter-spacing:.04em;
     text-transform:uppercase; cursor:pointer; padding:2px 7px; border-radius:5px;
     border:1px solid var(--border-strong); background:var(--surface); color:var(--text-3)}
@@ -2915,6 +2921,7 @@ const DE = {
   "prints and purchases since then are already counted. Click to change it, or empty it to compute it again.":"Drucke und Käufe seitdem sind bereits berücksichtigt. Klicken zum Ändern, leeren zum Neuberechnen.",
   "bought minus used":"gekauft minus verbraucht",
   "click to correct it":"zum Korrigieren klicken",
+  "the printer keeps reporting the last filament assigned to its external holder, even after that spool has been taken off":"der Drucker meldet an der externen Halterung das zuletzt zugewiesene Filament, auch wenn die Spule schon abgenommen ist",
   "from the AMS":"aus dem AMS",
   "take what the printer reports for this spool right now":"übernimmt, was der Drucker gerade für diese Spule meldet",
   "e.g. 480":"z. B. 480",
@@ -3895,13 +3902,15 @@ function amsSignature(s){
 // `isActive` is decided by the caller, because a tray's own id restarts at 0 in
 // every AMS unit while the printer's "loaded" pointer counts across them.
 function spoolCard(tr, isActive, canAssign){
-  const known = tr.remain_pct!=null && tr.remain_pct>=0;
+  // the external holder cannot weigh its spool and reports 0 % / 0 m, which
+  // means "unknown", not "empty" - an empty bar there hid a full white spool
+  const known = !tr._ext && tr.remain_pct!=null && tr.remain_pct>=0;
   const pctv = known ? tr.remain_pct : 100;
   const center = known ? tr.remain_pct+'<span>%</span>' : '—';
   const fc = tr.color || 'var(--text-3)';
   // remaining % is all the printer reports; grams/metres are derived from
   // the spool's nominal weight and length
-  const left = [tr.grams_left!=null ? tr.grams_left+" g" : null,
+  const left = tr._ext ? "" : [tr.grams_left!=null ? tr.grams_left+" g" : null,
                 tr.metres_left!=null ? tr.metres_left+" m" : null]
                .filter(Boolean).join(" · ");
   // identity line: product line + the colour's name, falling back to its
@@ -3925,10 +3934,11 @@ function spoolCard(tr, isActive, canAssign){
     <div>
       <div class="spool-type"><span class="slot-badge">${esc(badge)}</span>${
         esc(tr.type)||t('Empty')}</div>
-      <div class="spool-brand">${tr._ext ? t('external spool') : (ident || t('no RFID data'))}</div>
+      <div class="spool-brand">${ident || (tr._ext ? t('external spool') : t('no RFID data'))}</div>
       ${left ? `<div class="spool-left">${left} ${t("left")}</div>` : ""}
       <div class="spool-tags">${
         isActive && !tr._ext ? `<span class="tag">${t("Loaded")}</span>` : ''}${
+        tr._ext && ident ? `<span class="tag" title="${esc(t("the printer keeps reporting the last filament assigned to its external holder, even after that spool has been taken off"))}">${t("external")}</span>` : ''}${
         tr.low ? `<span class="tag tag-low">${t("Low")}</span>` : ''}${reorder}${
         tr._ext || tr.id==null || !canAssign ? "" : `<button class="assign-btn" type="button"
           data-slot="${tr.id+1}" title="${t("tell the printer what is in this slot")}"
@@ -6045,13 +6055,26 @@ function leftCell(f){
 
 function filStatus(f){
   if(!f.loaded) return `<span style="color:var(--text-3)">—</span>`;
-  const where = (f.loaded_on ? f.loaded_on + " · " : "")
-    + (f.external ? t("external") : t("Slot")+" "+f.slot);
-  // -1 means the spool has no tag, so remaining is unknown, not empty
-  const rem = (f.remain_pct!=null && f.remain_pct>=0)
-    ? ` · ${f.remain_pct}%` + (f.grams_left!=null ? ` (${f.grams_left} g)` : "") : "";
-  return `<span class="tag${f.low?' tag-low':''}">${where}</span>`
-       + `<span style="color:var(--text-2)">${rem}</span>`;
+  // one tag per place the filament is reported: two spools of one identity,
+  // say one in a bay and one on a holder, are one row but two places
+  const places = (f.places && f.places.length) ? f.places
+    : [{printer:f.loaded_on, external:f.external, slot:f.slot,
+        remain_pct:f.remain_pct, grams_left:f.grams_left, low:f.low}];
+  return places.map(p=>{
+    const where = (p.printer ? p.printer + " · " : "")
+      + (p.external ? t("external") : t("Slot")+" "+p.slot);
+    // -1 means the spool has no tag, so remaining is unknown, not empty; the
+    // external holder cannot weigh at all and reports 0, which is unknown too
+    // just the percentage beside the tag - the grams go in the tooltip, or the
+    // column pushes the end of the table out of view
+    const known = !p.external && p.remain_pct!=null && p.remain_pct>=0;
+    const rem = known ? ` ${p.remain_pct}%` : "";
+    const tip = p.external
+      ? t("the printer keeps reporting the last filament assigned to its external holder, even after that spool has been taken off")
+      : (known && p.grams_left!=null ? `${p.remain_pct}% · ${p.grams_left} g ${t("left")}` : "");
+    return `<span class="fil-place"${tip ? ` title="${esc(tip)}"` : ""}><span class="tag${p.low?' tag-low':''}">${esc(where)}</span>`
+         + `<span style="color:var(--text-2)">${rem}</span></span>`;
+  }).join("");
 }
 /* Naming a filament. A third-party spool arrives as "PLA #D3D672" and nothing
    in the data can do better - the printer reports a borrowed Bambu profile and
@@ -6432,12 +6455,12 @@ function renderFilTable(){
         <td class="num"${f.paid_per_kg ? ` title="${t("actually paid")}: ${cur} ${f.paid_per_kg}/kg"` : ""}>${money(f.cost, cur)}</td>
         <td class="num">${f.prints||0}</td>
         <td style="color:var(--text-2);white-space:nowrap">${last}</td>
-        <td style="white-space:nowrap">${f.unused
+        <td class="fil-status">${f.unused
           ? `<span class="tag tag-new" title="${t("bought, not printed with yet")}">${t("unused")}</span>`
           : filStatus(f)}</td>
         <td class="del"><span class="row-acts">${f.store_url
-          ? `<a class="reorder" href="${esc(f.store_url)}" target="_blank" rel="noopener noreferrer"
-               title="${t("search the Bambu store")}">${t("Reorder")} ↗</a>` : ""}${
+          ? `<a class="reorder reorder-ico" href="${esc(f.store_url)}" target="_blank" rel="noopener noreferrer"
+               title="${t("Reorder")} – ${t("search the Bambu store")}" aria-label="${t("Reorder")}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.5 11h10L20 7H7"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg></a>` : ""}${
           f.editable ? `<button class="del-btn" data-act="merge" data-fkey="${esc(f.fkey)}"
               title="${t("same filament as another row? merge them")}">⤵</button>
             <button class="del-btn" data-act="del" data-fkey="${esc(f.fkey)}"

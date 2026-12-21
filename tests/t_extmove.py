@@ -58,6 +58,13 @@ assert r["slot"] == 3, (
     f"overwrote the real tray, so a loaded spool shows nowhere in particular")
 assert r["external"] is False, "it is in a bay, not on the external holder"
 print("listed in both places at once -> the real tray wins:", f"slot={r['slot']}")
+# ...but both places are listed: it may really be two spools of one filament
+pl = r["places"]
+assert [(p["external"], p["slot"]) for p in pl] == [(False, 3), (True, None)], (
+    f"places={pl} - a second spool of the same filament on the external holder "
+    f"disappeared from the page, bay first then holder is the contract")
+assert pl[0]["remain_pct"] == 80, pl
+print("and both places are listed, bay first:", [(p["external"], p["slot"]) for p in pl])
 
 # --- genuinely on the external holder --------------------------------------
 r = show({"units": [{"trays": []}], "external": [tray()]})
@@ -68,6 +75,7 @@ print("genuinely external -> external=True, and no bay number")
 # --- and not loaded at all --------------------------------------------------
 r = show({"units": [{"trays": []}], "external": []})
 assert not r["loaded"] and r["slot"] is None and not r["external"], r
+assert r["places"] == [], r["places"]
 assert r["remain_pct"] is None and r["grams_left"] is None, \
     "a spool that is not loaded still reports a remaining amount"
 print("not loaded -> nothing is claimed about it")

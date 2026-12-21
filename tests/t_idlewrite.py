@@ -92,6 +92,26 @@ assert len(writes) == 2, (f"two printers sharing a spool type wrote {len(writes)
                           f"times over 60 frames - once each is the contract")
 print("two printers reporting one spool differently write once each, not per frame")
 
+# --- the external holder is no witness to "third-party" --------------------
+# Seen on the NAS: a genuine Jade White in the X2D's AMS and the same filament
+# on the P2S's external holder. The holder has no RFID reader, so it reports an
+# all-zero tag - and wrote is_bambu=0 over the tag the AMS had read, which
+# dropped "Bambu Lab" from the vendor column. An external spool says nothing.
+ext_only = {"ams": {"units": [], "external": [
+    tray("GFA00", "FFFFFF", "PLA", None, brand=None, is_bambu=False)]}}
+app._fil_obs.clear()
+observe(ext_only)
+assert len(writes) == 1 and writes[0][1]["is_bambu"] is None, (
+    f"the external holder wrote is_bambu={writes[0][1].get('is_bambu')!r}; it "
+    f"cannot read a tag, so it must leave the stored value alone (None)")
+print("an external spool leaves is_bambu alone - it cannot read a tag")
+
+ams_untagged = frame(tray("GFA00", "FFFFFF", "PLA", None, brand=None, is_bambu=False))
+app._fil_obs.clear()
+observe(ams_untagged)
+assert writes[0][1]["is_bambu"] == 0, "an untagged AMS tray stopped saying third-party"
+print("an untagged spool in an AMS bay is still third-party")
+
 # --- a real change still gets through --------------------------------------
 app._fil_obs.clear()
 observe(a)

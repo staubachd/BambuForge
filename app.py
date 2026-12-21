@@ -1289,7 +1289,9 @@ def _observe_filaments(state: dict, p=None) -> None:
     now = time.time()
     ams = state.get("ams") or {}
     done = set()      # one write per identity per frame, not one per tray
-    for trays in [u.get("trays") or [] for u in (ams.get("units") or [])] + [ams.get("external") or []]:
+    groups = [(u.get("trays") or [], False) for u in (ams.get("units") or [])]
+    groups.append((ams.get("external") or [], True))
+    for trays, ext in groups:
         for tr in trays:
             if not tr.get("type"):
                 continue          # empty slot
@@ -1303,10 +1305,17 @@ def _observe_filaments(state: dict, p=None) -> None:
             if fkey in done:
                 continue
             done.add(fkey)
+            # The external holder has no RFID reader, so its all-zero tag_uid says
+            # nothing about the spool: a genuine Jade White on the P2S's holder
+            # wrote "third-party" over what the X2D's AMS had just read from the
+            # tag, and whichever printer wrote last decided the vendor column.
+            # Only a tray that can read a tag is evidence either way; None is
+            # skipped by upsert_filament, so the external holder leaves it alone.
+            genuine = None if ext else bool(tr.get("is_bambu"))
             ident = (tr.get("filament_id"), filament_catalog.norm_code(tr.get("code")),
                      tr.get("brand"),
                      filament_catalog.norm_color(tr.get("color")), tr.get("color_name"),
-                     tr.get("type"), bool(tr.get("is_bambu")))
+                     tr.get("type"), genuine)
             # Remembered per printer: the same spool type in two printers is one
             # fkey, but each printer reports it its own way - the X2D read the
             # RFID tag of a white PLA, the P2S did not (no code, no brand,
@@ -1321,7 +1330,7 @@ def _observe_filaments(state: dict, p=None) -> None:
                 store.upsert_filament(
                     fkey, filament_id=ident[0], code=ident[1], product=ident[2],
                     color=ident[3], color_name=ident[4], type=ident[5],
-                    is_bambu=int(ident[6]))
+                    is_bambu=None if ident[6] is None else int(ident[6]))
                 _fil_obs[obs_key] = (ident, now)
             except Exception as e:
                 print(f"[filament] upsert failed: {e}")
@@ -1561,12 +1570,24 @@ def _filament_stats() -> dict:
         with pr.state_lock:
             ext_trays = json.loads(json.dumps(((pr.state.get("ams") or {}).get("external") or [])))
         groups.append((ext_trays, True, pr))
+    # Every place an identity is reported is kept as well, in the same order, so
+    # two spools of it - one in a bay, one on a holder - both show. The first
+    # claim still decides slot/remaining; the rest are only listed.
+    places = {}
     for trays, ext, pr in groups:
         for tr in trays:
             if tr.get("type"):
-                loaded.setdefault(
-                    canon(filament_catalog.key(tr.get("filament_id"), tr.get("color"),
-                                               tr.get("type"))), (tr, ext, pr))
+                k = canon(filament_catalog.key(tr.get("filament_id"), tr.get("color"),
+                                               tr.get("type")))
+                loaded.setdefault(k, (tr, ext, pr))
+                places.setdefault(k, []).append({
+                    "printer": pr.name if len(PRINTERS) > 1 else None,
+                    "external": ext,
+                    "slot": None if (ext or tr.get("id") is None) else tr["id"] + 1,
+                    "remain_pct": tr.get("remain_pct"),
+                    "grams_left": tr.get("grams_left"),
+                    "low": bool(tr.get("low")),
+                })
 
     total_g = sum(a["grams"] for a in agg.values()) or 0.0
     out = []
@@ -1622,6 +1643,7 @@ def _filament_stats() -> dict:
             "loaded": bool(tr),
             # which printer it is loaded in - only worth saying with two
             "loaded_on": on.name if (on and len(PRINTERS) > 1) else None,
+            "places": places.get(fkey, []),
             "remain_pct": tr.get("remain_pct") if tr else None,
             "grams_left": tr.get("grams_left") if tr else None,
             "low": bool(tr.get("low")) if tr else False,
@@ -1646,7 +1668,7 @@ def _filament_stats() -> dict:
             "type": p.get("type"), "grams": 0.0, "cost": 0.0, "prints": 0,
             "share": 0, "first_used": None, "last_used": None, "is_bambu": None,
             "first_seen": None, "slot": None, "external": False, "loaded": False,
-            "loaded_on": None, "remain_pct": None, "grams_left": None, "low": False, "store_url": None,
+            "loaded_on": None, "places": [], "remain_pct": None, "grams_left": None, "low": False, "store_url": None,
             "bought_g": 0.0, "bought_cost": 0.0, "spools": 0, "orders": 0,
             "last_order": None, "left_g": 0.0, "paid_per_kg": None,
             "unused": True,   # nothing printed with it yet

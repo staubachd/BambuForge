@@ -443,7 +443,18 @@ A few behaviours are non-obvious because the printer's raw data is messy:
   into a tray the printer reports it in *both* places. With the same profile and
   colour both are the same identity, and merging them with plain assignment let
   the stale external entry overwrite the real tray — the spool showed as
-  "external" forever. AMS trays are now merged first and win.
+  "external" forever. AMS trays are now merged first and win - for the slot
+  and the remaining amount. The Status column still lists **every** place an
+  identity is reported (`places`), because it can just as well be two real
+  spools of one filament, one in a bay and one on a holder, and there is no way
+  to tell that from a stale holder entry.
+
+- **The external holder cannot read RFID**, so its all-zero `tag_uid` is not
+  evidence of a third-party spool. The filament observer leaves `is_bambu`
+  alone for external spools. It used to write "third-party" there, and a
+  genuine Jade White on the P2S's holder overwrote what the X2D's AMS had read
+  from the tag: whichever printer wrote last decided whether "Bambu Lab" showed
+  as the vendor.
 
 - **"Low" only applies to RFID spools.** Remaining % comes from the tag, so a
   third-party tray reports `-1` and an external spool reports `0` — neither means
