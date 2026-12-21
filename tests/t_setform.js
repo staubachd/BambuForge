@@ -18,7 +18,7 @@ function grab(sig){
 
 const ctx = {
   // the page's OWN esc, not a stand-in: escaping is the thing under test here
-  t: s => s,
+  t: s => s, ico: n => `<svg data-i="${n}"></svg>`,
   setEdits: new Map(),
   document: {querySelectorAll: () => []},
   $: () => ({textContent: "", disabled: false}),

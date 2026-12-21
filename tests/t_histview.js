@@ -19,7 +19,7 @@ function grab(sig) {
 }
 
 const ctx = {
-  t: s => s,
+  t: s => s, ico: n => `<svg data-i="${n}"></svg>`,
   esc: s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
   money: (v, c) => `${c} ${Number(v || 0).toFixed(2)}`,
@@ -27,7 +27,7 @@ const ctx = {
   fmtDur: (a, b) => (a && b ? Math.round((b - a) / 60) + " min" : "—"),
   swatch: c => `<i data-c="${c}"></i>`,
   filName: f => f.product || f.type || "?",
-  mwBriefs: {},       // the pictures looked up for the history; none yet here
+  mwBriefs: {},       // the models looked up for the history; none yet here
 };
 vm.createContext(ctx);
 // detailRow leans on these; grabbed from the page rather than stubbed, so the
@@ -53,13 +53,13 @@ if (!/profileId-7/.test(h)) throw new Error("the plate is missing from the link"
 console.log("a model print links to:", h.match(/https:\/\/makerworld[^"']+/)[0]);
 if (!/data-mw="424242"/.test(h))
   throw new Error("no way to open the model on the MakerWorld tab");
-// and once its picture has been looked up, the panel shows it
+// and once the model has been looked up, the panel names it
 ctx.mwBriefs["424242"] = {title: "Bracket <v2>", cover: "https://x/c.webp", creator: "me"};
 h = detail({...BASE, design_id: "424242"});
-if (!/Bracket &lt;v2&gt;/.test(h) || !/https:\/\/x\/c\.webp/.test(h))
-  throw new Error("the model's title and picture are not shown (or not escaped)");
+if (!/Bracket &lt;v2&gt;/.test(h) || !/ me</.test(h))
+  throw new Error("the model's title and maker are not shown (or not escaped)");
 delete ctx.mwBriefs["424242"];
-console.log("it opens on the MakerWorld tab, with the model's picture once known");
+console.log("it opens on the MakerWorld tab, with the model's title once known");
 
 // --- a self-sliced print links to nothing ----------------------------------
 h = detail({...BASE});
@@ -156,7 +156,6 @@ const cols = (head.slice(0, head.indexOf("` +")).match(/<th[ >]/g) || []).length
 if (cols < 5) throw new Error("could not count the history header columns");
 for (const [what, re] of Object.entries({
   "detail panel": /<tr class="detail"><td colspan="(\d+)">/,
-  "group header": /<td colspan="(\d+)"><div class="grp-row">/,
   "divider": /<tr class="divider"><td colspan="(\d+)">/,
 })) {
   const m = html.match(re);
@@ -164,7 +163,17 @@ for (const [what, re] of Object.entries({
   if (+m[1] !== cols)
     throw new Error(`the ${what} spans ${m[1]} columns; the header has ${cols}`);
 }
-console.log(`${cols} columns, and all three full-width rows span them`);
+// a group's sums stand under the same headings as the prints' own figures, so
+// its row has the header's cells one for one, classes included - a column shed
+// on a narrow table has to go from both
+const cellsOf = (s, tag) => [...s.matchAll(new RegExp(`<${tag}(?: class="([^"$]*))?`, "g"))]
+  .map(m => ((m[1] || "").match(/\bc-\w+|\bsel\b|\bdel\b|\bexp\b/) || [""])[0]);
+const want = cellsOf(head.slice(0, head.indexOf("` +")), "th(?=[ >])").join(" ");
+for (const fn of ["function groupHead(", "function printRow("]) {
+  const got = cellsOf(grab(fn), "td(?=[ >])").join(" ");
+  if (got !== want) throw new Error(`${fn}) has other cells than the header:\n  ${got}\n  ${want}`);
+}
+console.log(`${cols} columns: panel and divider span them, group and print rows match them`);
 
 // --- on a laptop the total must not end up past the right edge -------------
 // Narrow tables shed columns instead of scrolling the total out of view; the
@@ -183,7 +192,28 @@ if (!/\.hist-scroll\{[^}]*container-type:inline-size/.test(html))
 console.log("a narrow table sheds the split columns, never the total");
 
 // --- and the day filter drills into this same table ------------------------
-if (!/dayFilter\s*\n?\s*\?\s*allRows\.filter/.test(src))
-  throw new Error("the table no longer honours the day picked in the chart");
-console.log("the table still filters by the day picked in the chart");
+// The server does the filtering, so what matters is the query the page asks:
+// the picked day as [midnight, next midnight), also across a clock change.
+const f = {URLSearchParams, HIST_PRINTER: "", dayFilter: null, histView: "timeline",
+           histF: {q: "", state: "", material: "", period: "", from: "", to: ""}};
+vm.createContext(f);
+for (const s of ["const histQ =", "const dayStart =", "const dayKey ="])
+  vm.runInContext(lines.find(l => l.startsWith(s)).replace(/^const /, "var "), f);
+for (const fn of ["function histRange(", "function histFQ("]) vm.runInContext(grab(fn), f);
+const ask = () => Object.fromEntries(new URLSearchParams(vm.runInContext("histFQ()", f)));
+if (Object.keys(ask()).length) throw new Error("no filter set, yet the query narrows: " + JSON.stringify(ask()));
+f.dayFilter = "2026-10-25";
+let a = ask();
+if (+a.from !== new Date(2026, 9, 25).getTime() / 1000 || +a.to !== new Date(2026, 9, 26).getTime() / 1000)
+  throw new Error("the day picked in the chart is not the period asked for: " + JSON.stringify(a));
+f.dayFilter = null;
+Object.assign(f.histF, {q: "a&b=c", state: "failed", material: "PLA-CF", period: "custom",
+                        from: "2026-12-01", to: "2026-12-05"});
+f.HIST_PRINTER = "p2"; f.histView = "groupsonly";
+a = ask();
+if (a.q !== "a&b=c" || a.state !== "failed" || a.material !== "PLA-CF" || a.printer !== "p2" || a.grouped !== "1")
+  throw new Error("a filter got lost or mangled on the way out: " + JSON.stringify(a));
+if (+a.to !== new Date(2026, 11, 6).getTime() / 1000)
+  throw new Error("the last day of a period has to be in it");
+console.log("the table asks for the picked day, and for every filter set");
 console.log("ok");

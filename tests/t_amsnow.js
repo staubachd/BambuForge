@@ -25,7 +25,8 @@ function grab(sig) {
 const els = {};
 const $ = id => (els[id] = els[id] || {id, style: {}, innerHTML: "", textContent: ""});
 const ctx = {
-  $, lastState: null,
+  $, lastState: null, ico: n => `<svg data-i="${n}"></svg>`,
+  put: (el, h) => { el.innerHTML = h; },
   t: s => s,
   esc: s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
@@ -33,7 +34,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 for (const fn of ["function spoolCard(", "function amsTrays(", "function activeTray(",
-                  "function filChip(", "function trayTitle(", "function renderAmsNow("])
+                  "function filLine(", "function filChip(", "function trayTitle(", "function renderAmsNow("])
   vm.runInContext(grab(fn), ctx);
 const chip = ams => vm.runInContext(
   "filChip(activeTray(" + JSON.stringify({ams}) + "))", ctx);
@@ -199,7 +200,7 @@ for (const [what, ams] of Object.entries({
 console.log("no spool feeding: the header says so instead of guessing");
 
 // --- and the live panel still renders through the same function ------------
-if (!/\$\("spools"\)\.innerHTML = all\.map\(tr=>\s*\n?\s*spoolCard\(/.test(src))
+if (!/put\(\$\("spools"\), amsTrays\(s\)\.map\(tr\s*=>\s*spoolCard\(/.test(src))
   throw new Error("the live AMS panel no longer uses spoolCard() - the two "
                   + "panels have been forked apart again");
 console.log("the live panel and the Filament page render the same card");

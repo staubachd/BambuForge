@@ -99,7 +99,7 @@ if (!/Model height/.test(detail)) {
 }
 // and the handler reaches both, not just the td
 const handler = src.slice(src.indexOf('$("histTable").addEventListener("click"'));
-if (!/closest\("\.lh-cell"\)/.test(handler.slice(0, 4000))) {
+if (!/closest\("\.lh-cell"\)/.test(handler.slice(0, 5000))) {
   throw new Error("the click handler matches a td only, so the line in the "
     + "detail panel looks editable and is not");
 }

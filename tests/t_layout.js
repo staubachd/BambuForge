@@ -70,10 +70,15 @@ if (views.length < 8) throw new Error(`only ${views.length} views parsed from NA
 // so it is the one kind that may have no button
 const hidden = new Set([...(html.match(/const NAV_HIDDEN = new Set\(\[([^\]]*)\]/) || ["", ""])[1]
   .matchAll(/"(\w+)"/g)].map(m => m[1]));
+// ...or it is a tab of another section (Live, among the printer's own pages)
+const tabOf = Object.fromEntries([...(html.match(/const TAB_OF = \{([^}]*)\}/) || ["", ""])[1]
+  .matchAll(/(\w+):\s*"(\w+)"/g)].map(m => [m[1], m[2]]));
+for (const [sec, home] of Object.entries(tabOf))
+  if (!NAV[sec] || !NAV[home]) throw new Error(`"${sec}" is a tab of "${home}", and one of them is not in NAV`);
 for (const sec of Object.keys(NAV)) {
   const hasButton = new RegExp(`data-sec="${sec}"`).test(body);
-  if (!hasButton && !hidden.has(sec))
-    throw new Error(`NAV has a "${sec}" section with no button in the masthead`);
+  if (!hasButton && !hidden.has(sec) && !tabOf[sec])
+    throw new Error(`NAV has a "${sec}" section with no button in the rail`);
   if (hasButton && hidden.has(sec))
     throw new Error(`"${sec}" is marked hidden but still has a button`);
 }
@@ -153,9 +158,9 @@ console.log("every tag in the markup closes before the next one opens");
 
 // ---- the rebuilt views are wired, not empty shells -------------------------
 const wiring = [
-  // the camera has a section of its own, revealed only when one is configured
-  ["live section", /id="v-live-camera"/.test(body) && /id="liveSec"/.test(body)],
-  ["live section hidden until configured", /id="liveSec"[^>]*style="display:none"/.test(body)],
+  // the camera has a page of its own, offered only when one is configured
+  ["live view", /id="v-live-camera"/.test(body)],
+  ["live tab hidden until configured", /TAB_OF\[s\] === home && CAM && CAM\.enabled/.test(html)],
   ["camera streams only while shown", /setLive\(sec === "live"\)/.test(html)],
   ["live is unreachable without a camera", /sec === "live" && !\(CAM && CAM\.enabled\)/.test(html)],
   // a one-view section gets no second-level bar
@@ -169,7 +174,7 @@ const wiring = [
   ["detail toggles per row", /histDet/.test(html)],
   // chart and table are one page, and one filters the other
   ["day chart drills into the table", /function setDayFilter/.test(html)],
-  ["the table honours the filter", /dayFilter\s*\n?\s*\?\s*allRows\.filter/.test(html)],
+  ["the table honours the filter", /if\(dayFilter\) return \[dayStart\(dayFilter\), dayStart\(dayFilter, 1\)\]/.test(html)],
   // the importer is folded away
   ["importer folded away", /id="buyImportBtn"/.test(body) && /#buyImport\{display:none\}/.test(css)],
   // deep links
@@ -179,12 +184,11 @@ for (const [what, ok] of wiring) if (!ok) throw new Error("not wired: " + what);
 console.log(`${wiring.length} rebuilt behaviours wired`);
 
 // The history table gained a column for the expander. Its full-width rows -
-// group headers, dividers, the detail panel - must span exactly as many columns
+// dividers, the detail panel - must span exactly as many columns
 // as the header has, or every one of them tears the table's alignment.
 const head = html.slice(html.indexOf('tb.innerHTML =\n'));
 const cols = (head.slice(0, head.indexOf("` +")).match(/<th[ >]/g) || []).length;
 const wide = {
-  "group header": /<td colspan="(\d+)"><div class="grp-row">/,
   "divider":      /<tr class="divider"><td colspan="(\d+)">/,
   "detail panel": /<tr class="detail"><td colspan="(\d+)">/,
 };

@@ -44,7 +44,7 @@ unattended on a **Synology NAS**, and runs just as happily on a laptop.
 wall-clock finish time (with the weekday for overnight jobs). Both nozzles, bed,
 chamber, all four fans on a 0–100 % scale, Wi-Fi, speed. Per-slot AMS filament
 with type, brand, colour, remaining and humidity. HMS health warnings in the
-header, each one acknowledgeable. Pushed to the browser over SSE — the page never
+top bar, each one acknowledgeable. Pushed to the browser over SSE — the page never
 polls.
 
 **Cost accounting**, which is why the app exists. A Tapo or Zigbee/MQTT smart plug
@@ -60,7 +60,7 @@ by progress (marked as an estimate), next to the last print of the same model.
 **Print history** that stays useful. Rename jobs, group the plates of one model
 under a collapsible header with its own subtotals, override the grams, close a
 print the app missed the end of, delete test prints. Jobs sliced from MakerWorld
-show the model's picture and open it on the MakerWorld tab. An expandable panel
+link to it, and open it on the MakerWorld tab. An expandable panel
 per print shows everything known about it.
 
 **MakerWorld, inside the app.** Browse trending models and the categories, search,
@@ -109,13 +109,13 @@ Docker.
 **Runs quiet.** A three-state recording toggle; in **Off** the app drops the
 connection entirely so the NAS disks can sleep.
 
-**English and German**, switchable in the header.
+**English and German**, and **light or dark**, both under Settings › Appearance.
 
 ---
 
 ## Screenshots
 
-One screenshot per page, in the order of the sidebar. Every figure, print and
+One screenshot per page, in the order of the navigation. Every figure, print and
 model in them is **demo data** — the app was run against a seeded database and
 a simulated printer, so nothing here is a real workshop.
 
@@ -128,30 +128,31 @@ a simulated printer, so nothing here is a real workshop.
 
 #### Printer › Overview
 
-Every printer at a glance — with one printer as with several. A strip across the
-top adds them up: how many are printing and what the others are doing, which
-print finishes next and when, what the plugs draw now and have used today, what
-the running prints have cost so far, and how many prints finished today. Below
-it a card per printer: the job with its percent, time left, finish time and
-when it started; the step it is on when it is not just printing; layer, layer
-height, filament changes, speed mode and part cooling; the temperatures; every
-spool with what is left on it, the one feeding marked, and the AMS humidity;
-power, cost so far and at the end, material and energy of the job; nozzle size,
-Wi-Fi and a waiting firmware update. An idle printer shows its last print (time,
-duration, grams, cost, marked if it failed) and what it made today. The page
-only shows — a click on a card opens that printer's Now page, where the
-controls are.
+Every printer side by side, one column each — with one printer as with several.
+Read across a row to compare: the job with its percent, time left, finish time
+and how long it has been running; layer, layer height and filament changes; the
+temperatures; every spool with what is left on it, the one feeding marked, and
+the AMS humidity; power, cost so far and at the end, material and energy of the
+job; what each made today; speed mode, part cooling, nozzle size, Wi-Fi and a
+waiting firmware update. An idle printer shows its last print (time, duration,
+grams, cost, marked if it failed). Below, **Today** adds the printers up and
+draws the day as one lane per printer, with a running print reaching to its
+expected end. The page only shows — a click on a column opens that printer's Now
+page, where the controls are.
+
+![Overview](docs/screenshots/overview.png)
 
 #### Printer › Now
 
 The running job at a glance: progress, layer, remaining time and the wall-clock
 finish, filament changes done and still to come, and the layer height from the
-sliced file. The column on the left is the print's colour stack, layer by
+sliced file. The band under the percentage is the print's colour stack, layer by
 layer, with the current layer marked. On the right, what the print has cost so
 far and what it will come to — power from the smart plug, material from the
 sliced grams — split per spool and compared with the last print of the same
 model. Pause, stop and the speed mode sit below, behind a confirm. Temperatures
-for both nozzles, bed and chamber follow further down.
+for both nozzles, bed and chamber stand beside it, the AMS slots and the power
+draw underneath.
 
 ![Now](docs/screenshots/now.png)
 
@@ -184,7 +185,9 @@ the rest are greyed out — handy when a firmware update adds a field.
 
 Prints per day (or filament, print time, energy, cost) over 30 days, 90 days
 or a year, the running totals, and the full print log with power, material and
-total cost per job. MakerWorld prints show the model's picture and link to it.
+total cost per job. MakerWorld prints link to their model.
+A search over names, models, files and groups, and filters for result, material
+and period, cover the whole history; a click on a day in the chart does the same.
 Rows can be renamed, grouped under one model, corrected or deleted, and each
 one expands to everything known about it.
 
@@ -250,9 +253,10 @@ stock*), and the page says how often the model has been printed here already.
 
 #### Settings
 
-Behind the gear at the bottom of the sidebar. Everything is stored in the
-database and grouped into tabs — Printer, Cost, Filament, Controls, Recording,
-Power, Cloud, Slicer, Camera — plus Database and Backup. Each field says
+Behind the gear at the bottom of the navigation. Everything is stored in the
+database and grouped into tabs — Printers & plugs, one per printer, Cost, Filament, Controls, Recording,
+Cloud, Slicer, Camera — plus Database and Backup. **Appearance** holds the
+language and light or dark. Each field says
 whether it applies immediately or needs a restart; **Restart app** at the top
 of the page (or **Restart now** under a save that needs one) does that from the
 browser. The page comes back by itself, and a running print is picked up again.
@@ -267,7 +271,7 @@ writes the connection file and restarts into the dashboard.
 
 ![Setup wizard](docs/screenshots/setup-wizard.png)
 
-> The optional **Live** view (camera via go2rtc) appears in the sidebar only
+> The optional **Live** view (camera via go2rtc) appears as a tab beside the printer's pages only
 > when the camera is switched on, and is not shown here.
 
 ---
@@ -514,7 +518,7 @@ Two environment variables exist: `BAMBU_PORT` (default `8770`) and `BAMBU_HOST`.
 
 **Settings → Printers & plugs → Add a printer** takes a name and a model,
 nothing else, so a printer that has been ordered but not delivered can be added
-ahead of time. It then shows in the rail as *not set up yet* and connects to
+ahead of time. It then shows in the band at the top as *not set up yet* and connects to
 nothing. Once it is there, fill in its address, serial and LAN access code on
 its own tab (the tab carries its name) and save: it connects there and then.
 **Add a plug** on the same page switches on the plug of a printer that has none;
@@ -527,15 +531,15 @@ maintenance schedule and hours, and its telemetry. What they share: filament
 stock, purchases, prices, notes, the cloud account, the **Tapo account** (entered
 once on *Printers & plugs*, used by every plug), the recording mode.
 
-- **Overview shows all of them**: one card per printer, side by side, under a
-  strip that adds them up (see [Printer › Overview](#printer--overview)). It
-  only shows; a click on a card opens that printer's own Now page, where the
+- **Overview shows all of them**: one column per printer, side by side, and
+  the day added up below (see [Printer › Overview](#printer--overview)). It
+  only shows; a click on a column opens that printer's own Now page, where the
   controls are. Now stays one printer's page.
-- **The rail** lists every printer with its state, progress and time left; a
-  click picks which one the printer pages, Live and Maintenance show. On a phone
-  the same choice sits in the top bar.
+- **The band at the top**, on every page, has each printer with its state,
+  progress and time left; a click picks which one the printer pages, Live and
+  Maintenance show.
 - **History and Statistics** show all printers, each print marked with the one
-  that made it, and narrow to one with the filter in the top bar. Statistics
+  that made it, and narrow to one with the filter beside the tabs. Statistics
   also splits the totals by printer.
 - **A spool** in either AMS counts as loaded, and the inventory says which
   printer it is in.
@@ -549,7 +553,7 @@ current. **Statistics → Standby** shows, per printer and month, what the plug
 drew while nothing printed - the plug's own monthly total minus the prints'
 energy - with its cost and, for this month, the average idle draw.
 
-With one printer the rail and the history look as they always did; Settings
+With one printer the band has one entry and the history no printer column; Settings
 still opens on *Printers & plugs*, with that one printer's tab beside it. The first printer keeps the settings it always had;
 everything recorded before a second one existed belongs to it. Removing a printer
 keeps its prints in the history, under its name.
@@ -598,7 +602,7 @@ Everything the dashboard does is a plain HTTP endpoint.
 | `POST /api/printers/add` · `POST /api/printers/remove` | Add a printer (`name`, `model`) or take one off the list. |
 | `GET /api/state` | One printer's state, once. |
 | `GET /api/history?hours=` | Telemetry time-series for the charts. |
-| `GET /api/prints?limit=` | Print history with costs; `printer=` narrows it to one printer. |
+| `GET /api/prints?limit=` | Print history with costs. Narrowed by `printer=`, `q=` (words in name, model, file, group), `state=` (`finished`, `failed`, `running`), `material=`, `from=` / `to=` (epoch seconds) and `grouped=` (`1`, `0`); `total` and `sum` cover every match. |
 | `GET /api/stats` | Aggregates for the Statistics tab, split by printer; `printer=` narrows it. |
 | `GET /api/filaments` | Inventory: identities, usage, stock, prices. |
 | `GET /api/storage` | What is on the printer's USB drive, and how full it is. |
@@ -607,7 +611,7 @@ Everything the dashboard does is a plain HTTP endpoint.
 | `GET /api/backup` · `POST /api/backup/restore` | Export / import everything. |
 | `POST /api/restart` | Restart the app in place (same PID, so `start.sh` keeps track of it). Linux only; on Windows restart it from the console. |
 | `POST /api/prints/label` | Rename a print. |
-| `POST /api/prints/group` | Group prints under a name; a blank name ungroups. |
+| `POST /api/prints/group` | Group prints (`job_ids`, or `group` for all of an existing group) under a name; a blank name ungroups. |
 | `POST /api/prints/filament` | Override the filament grams. |
 | `POST /api/prints/layerheight` | Set the layer height by hand (`0,2`, `0.2 mm`, `200 µm`). |
 | `POST /api/prints/slicer` | Read a print's sliced file from the printer now. |

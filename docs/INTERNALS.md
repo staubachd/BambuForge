@@ -157,9 +157,9 @@ filling one in:
 |--|--|--|--|
 | `auto` | `AUTOINCREMENT` | `AUTO_INCREMENT` | [storage.py:298](../storage.py#L298) |
 | `blob` | `BLOB` | `LONGBLOB` | [storage.py:299](../storage.py#L299) |
-| `inline_index` | separate `CREATE INDEX` after | inline in `CREATE TABLE` | [storage.py:351](../storage.py#L351) |
-| `columns` | `PRAGMA table_info` | `information_schema.COLUMNS` | [storage.py:447](../storage.py#L447) |
-| `upsert` | `REPLACE INTO` | `REPLACE INTO` | [storage.py:1024](../storage.py#L1024), [storage.py:1035](../storage.py#L1035) |
+| `inline_index` | separate `CREATE INDEX` after | inline in `CREATE TABLE` | [storage.py:355](../storage.py#L355) |
+| `columns` | `PRAGMA table_info` | `information_schema.COLUMNS` | [storage.py:451](../storage.py#L451) |
+| `upsert` | `REPLACE INTO` | `REPLACE INTO` | [storage.py:1105](../storage.py#L1105), [storage.py:1116](../storage.py#L1116) |
 
 A sixth key, `server`, is not about SQL: it says whether the backend is reached
 over TCP with a connection per call (and so needs no explicit commit), which is
@@ -243,8 +243,8 @@ copies.
   printer's access code and plug password. `backup._is_secret` now asks the
   schema about any `cfg.` key; a test covers it.
 - **One SSE stream, every state tagged.** Each state carries `printer_id`; the
-  page draws the chosen printer's and only updates the others' line in the
-  rail. The rail is built once and updated in place - states arrive about once
+  page draws the chosen printer's and only updates the others' entry in the
+  band at the top. The band is built once and updated in place - states arrive about once
   a second, and a list rebuilt under the pointer swallows the click.
 - **What a report cannot say about the machine** is in
   `printers.SINGLE_NOZZLE` and `printers.MERGES_FRAMES`. A one-nozzle printer

@@ -102,6 +102,6 @@ if (!/setDayFilter\(dayFilter === cells\[i\]\.k \? null : cells\[i\]\.k\)/.test(
   throw new Error("clicking the selected bar no longer clears the filter, so there "
                   + "is no way back to the whole history except the button");
 if (!/function setDayFilter/.test(src)) throw new Error("setDayFilter is gone");
-if (!/dayFilterClear/.test(src)) throw new Error("there is no 'show all' escape");
+if (!/id="histChips"/.test(html) || !/data-f="all"/.test(src)) throw new Error("there is no 'show all' escape");
 console.log("clicking a bar filters; clicking the same bar again clears it");
 console.log("ok");

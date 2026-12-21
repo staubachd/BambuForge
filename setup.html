@@ -8,132 +8,98 @@
      fonts and works the same -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
 <style>
-  /* Same tokens as the dashboard, minus everything this page does not need.
-     Standalone on purpose: it runs before the app has a database, so it cannot
-     depend on anything the dashboard loads. */
+  /* The dashboard's look, minus everything this page does not need. Standalone
+     on purpose: it runs before the app has a database, so it cannot depend on
+     anything the dashboard loads. The colours are the dashboard's own. */
   :root{
-    /* Kammer, light */
-    --bg:#f4f2ee; --surface:#fbfaf7; --surface-2:#f4f2ee; --border:#d6d1c7;
-    --text:#1a1917; --text-2:#45433e; --text-3:#6b6862;
-    --accent:#b23d0a; --accent-ink:#fff; --ok:#1d7a3d; --danger:#c2323b;
-    --warn:#8a5a00; --shadow:none;
-    --radius:6px;
-    --sans:Archivo,system-ui,-apple-system,"Segoe UI",sans-serif;
-    --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+    --bg:#f4f2ee; --surface:#fbfaf7; --surface-2:#f0ede7; --border:#e0dcd3; --border-strong:#c9c4ba; --track:#e4e0d8; --text:#1a1917; --text-2:#45433e; --text-3:#6b6862; --accent:#b23d0a; --accent-ink:#ffffff; --good:#1d7a3d; --danger:#c2323b; --warn:#8a5a00;
+    --sans:Barlow,system-ui,-apple-system,"Segoe UI",sans-serif;
+    --cond:"Barlow Semi Condensed",Barlow,system-ui,sans-serif;
+    --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+    color-scheme:light;
   }
   @media (prefers-color-scheme: dark){
     :root:not([data-theme="light"]){
-      /* Kammer, dark: warm graphite, one heat-orange signal */
-      --bg:#121211; --surface:#1a1a18; --surface-2:#121211; --border:#3d3c38;
-      --text:#edebe6; --text-2:#b3b0a8; --text-3:#918e86;
-      --accent:#ff6a2b; --accent-ink:#1f0d03; --ok:#5bc88a; --danger:#ff6b6b;
-      --warn:#f2c14e; --shadow:none;
+      --bg:#121211; --surface:#1a1a18; --surface-2:#22221f; --border:#2c2b28; --border-strong:#3d3c38; --track:#2c2b28; --text:#edebe6; --text-2:#b3b0a8; --text-3:#918e86; --accent:#ff6a2b; --accent-ink:#1f0d03; --good:#5bc88a; --danger:#ff6b6b; --warn:#f2c14e;
+      color-scheme:dark;
     }
   }
   *{box-sizing:border-box}
-  body{
-    margin:0; background:var(--bg); color:var(--text); font-size:15px;
-    font-family:var(--sans);
-    line-height:1.5; padding:28px 20px 60px;
-  }
-  .wrap{max-width:1160px; margin:0 auto}
-  header{display:flex; align-items:center; gap:14px; margin-bottom:22px}
-  .logo{display:grid; place-items:center}
-  .logo svg{display:block}
-  h1{font-size:21px; margin:0; font-weight:800; font-stretch:122%; letter-spacing:-.02em; line-height:1.1}
-  .sub{font-size:12.5px; color:var(--text-3)}
-  .grow{flex:1}
-  .seg{display:inline-flex; background:var(--surface); border:1px solid var(--border);
-       border-radius:4px; padding:3px; gap:2px}
-  .seg button{
-    border:0; background:none; color:var(--text-3); font:inherit; font-size:12px;
-    font-weight:600; min-height:34px; padding:0 12px; border-radius:2px; cursor:pointer;
-  }
-  .seg button:hover{color:var(--text)}
-  .seg button.on{background:var(--border); color:var(--text)}
-
-  /* the step rail: where you are, and what is still to come */
-  /* two columns: the steps down the side, the step itself beside them */
-  .wiz{display:flex; gap:44px; align-items:flex-start; flex-wrap:wrap}
-  .wiz-side{flex:1 1 240px; max-width:300px}
-  .wiz > .card{flex:999 1 520px; min-width:0}
-  .wiz-h{margin:0 0 10px; font-size:32px; line-height:1.08; font-weight:800; font-stretch:118%;
-    letter-spacing:-.02em}
-  .wiz-lede{margin:0 0 24px; color:var(--text-2); font-size:14.5px}
-  .rail{display:flex; flex-direction:column; gap:0; margin-bottom:20px}
-  .rail div{
-    flex:1; min-width:120px; padding:9px 12px; font-size:12.5px; font-weight:600;
-    color:var(--text-3); border-bottom:2px solid var(--border);
-  }
-  .rail div.on{color:var(--text); border-bottom-color:var(--border)}
-  .rail div.done{color:var(--ok); border-bottom-color:var(--border)}
-  @media(min-width:861px){
-    .rail div{flex:none; padding:12px 12px; border-bottom-width:1px; font-size:13.5px}
-    .rail div.on{box-shadow:inset 2px 0 0 var(--accent); background:var(--surface)}
-  }
-  @media(max-width:860px){
-    .wiz{gap:20px} .wiz-side{max-width:none} .wiz-h{font-size:26px}
-    .rail{flex-direction:row; flex-wrap:wrap}
-    .rail div{flex:1 1 150px}
-    .rail div.on{border-bottom-color:var(--accent)}
-  }
-  .rail span{display:inline-block; width:20px; height:20px; border-radius:3px; font-family:var(--mono);
-    background:var(--border); color:var(--text-2); font-size:11px; text-align:center;
-    line-height:19px; margin-right:7px}
-  .rail div.on span{background:var(--accent); color:var(--accent-ink)}
-  .rail div.done span{background:var(--ok); color:var(--surface)}
-
-  .card{
-    background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
-    box-shadow:var(--shadow); padding:22px 24px;
-  }
-  .card h2{font-size:24px; margin:0 0 6px; font-weight:800; font-stretch:114%; letter-spacing:-.015em}
-  .lede{color:var(--text-2); font-size:14.5px; margin:0 0 20px}
-
-  .row{display:grid; grid-template-columns:230px 1fr; gap:14px; align-items:start;
-       padding:11px 0; border-top:1px solid var(--border)}
-  .row:first-of-type{border-top:0}
-  .row > label{font-size:13px; font-weight:600; color:var(--text-2); padding-top:8px}
-  .row .note{font-size:12px; color:var(--text-3); margin-top:5px}
-  .grp{font-size:15px; font-weight:700; font-stretch:112%; color:var(--text); margin:26px 0 4px}
-  input:not([type=checkbox]),select{
-    width:100%; min-height:44px; padding:0 14px; font:inherit; font-size:14.5px; color:var(--text);
-    background:var(--surface-2); border:1px solid var(--border); border-radius:4px;
-  }
-  input:hover,select:hover{border-color:var(--text-3)}
-  input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px}
+  body{margin:0; background:var(--bg); color:var(--text); font:500 14px/1.45 var(--sans)}
+  button,input,select{font:inherit; color:inherit}
+  button,select{cursor:pointer}
+  h1,h2,p{margin:0}
   :focus-visible{outline:2px solid var(--accent); outline-offset:2px}
-  .pair{display:flex; gap:9px} .pair input:first-child{flex:1}
-  .pair input:last-child{width:120px}
-  input[type=checkbox]{width:17px; height:17px; accent-color:var(--accent)}
-  .mtx-row{display:flex; gap:8px; margin-bottom:7px}
-  .mtx-row input:first-child{flex:1}
-  .mtx-row input:nth-child(2){width:130px}
-  .btn{
-    border:1px solid var(--border); background:var(--surface-2); color:var(--text);
-    font:inherit; font-size:14px; font-weight:600; min-height:44px; padding:0 18px;
-    border-radius:4px; cursor:pointer;
-  }
-  .btn:hover{border-color:var(--text-3)}
-  .btn:active:not(:disabled){transform:translateY(1px)}
+  .wrap{max-width:1160px; margin:0 auto; padding:0 24px 40px}
+  header{display:flex; align-items:center; gap:14px; min-height:68px; margin-bottom:18px; border-bottom:1px solid var(--border)}
+  .logo{line-height:0}
+  h1{font:700 20px/1.1 var(--cond)}
+  .sub{color:var(--text-3)}
+  .grow{flex:1}
+  .seg{display:inline-flex; height:34px; overflow:hidden; border:1px solid var(--border-strong); border-radius:4px; background:var(--surface)}
+  .seg button{padding:0 12px; border:0; background:none; color:var(--text-2); font-weight:600}
+  .seg button + button{border-left:1px solid var(--border)}
+  .seg button:hover{color:var(--text)}
+  .seg button.on{background:var(--text); color:var(--surface)}
+
+  /* the steps down the side, the step itself beside them */
+  .wiz{display:grid; grid-template-columns:260px minmax(0,1fr); gap:24px; align-items:start}
+  .wiz-h{margin-bottom:8px; font:700 30px/1.1 var(--cond)}
+  .wiz-lede{margin-bottom:18px; color:var(--text-2)}
+  .rail{border:1px solid var(--border); border-radius:4px; background:var(--surface)}
+  .rail div{padding:11px 14px; border-top:1px solid var(--border); border-left:3px solid transparent; color:var(--text-3); font-weight:600}
+  .rail div:first-child{border-top:0}
+  .rail div.on{border-left-color:var(--accent); background:var(--surface-2); color:var(--text)}
+  .rail div.done{color:var(--good)}
+  .rail span{display:inline-block; width:22px; font-family:var(--cond)}
+
+  .card{background:var(--surface); border:1px solid var(--border); border-radius:4px; padding:18px 20px}
+  .card h2{margin-bottom:4px; font-size:20px; font-weight:600}
+  .lede{max-width:75ch; margin-bottom:14px; color:var(--text-2)}
+  .row{display:grid; grid-template-columns:230px minmax(0,1fr); gap:4px 24px; padding:12px 0; border-top:1px solid var(--border)}
+  .row > label{padding-top:7px}
+  .row .note{max-width:70ch; margin-top:4px; color:var(--text-3); font-size:13.5px}
+  .grp{margin:22px 0 8px; font-size:16px; font-weight:600}
+  .grp + .row{border-top:0}
+  input:not([type=checkbox]),select{width:100%; max-width:420px; height:36px; padding:0 11px; border:1px solid var(--border-strong); border-radius:4px; background:var(--bg)}
+  input::placeholder{color:var(--text-3); opacity:1}
+  input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px}
+  .pair{display:flex; gap:8px; max-width:420px}
+  .pair input:last-child{width:110px}
+  input[type=checkbox]{position:relative; width:38px; height:22px; margin:6px 0; appearance:none; border-radius:11px; background:var(--text-3); cursor:pointer}
+  input[type=checkbox]::after{content:""; position:absolute; left:3px; top:3px; width:16px; height:16px; border-radius:50%; background:var(--surface)}
+  input[type=checkbox]:checked{background:var(--accent)}
+  input[type=checkbox]:checked::after{left:19px}
+  .mtx-row{display:flex; gap:6px; max-width:420px; margin-bottom:6px}
+  .mtx-row input:nth-child(2){width:110px}
+  .btn{height:36px; padding:0 14px; border:1px solid var(--border-strong); border-radius:4px; background:var(--surface); font-weight:600}
+  .btn:hover{border-color:var(--text-3); background:var(--surface-2)}
+  .btn.primary{border-color:var(--accent); background:var(--accent); color:var(--accent-ink)}
   .btn.primary:hover{filter:brightness(1.08)}
-  .btn.primary{background:var(--accent); border-color:var(--accent); color:var(--accent-ink)}
-  .btn.small{min-height:34px; padding:0 12px; font-size:13px}
-  .btn:disabled{opacity:.5; cursor:default}
-  .foot{display:flex; gap:10px; align-items:center; margin-top:24px;
-        padding-top:18px; border-top:1px solid var(--border)}
-  .msg{font-size:13.5px; padding:12px 14px; border-radius:6px; margin:14px 0 0;
-       border:1px solid var(--border); background:var(--surface-2); white-space:pre-wrap}
-  .msg.ok{border-color:var(--ok); color:var(--ok)}
+  .btn.small{padding:0 10px}
+  .btn:disabled{opacity:.45; cursor:default}
+  .foot{display:flex; gap:8px; align-items:center; margin-top:18px; padding-top:16px; border-top:1px solid var(--border)}
+  .msg{margin-top:14px; padding:10px 14px; border:1px solid var(--border-strong); border-radius:4px; white-space:pre-wrap; overflow-wrap:anywhere}
+  .msg.ok{border-color:var(--good); color:var(--good)}
   .msg.bad{border-color:var(--danger); color:var(--danger)}
   .msg.warn{border-color:var(--warn); color:var(--warn)}
   .msg:empty{display:none}
   .hide{display:none !important}
   ul.errs{margin:6px 0 0; padding-left:20px}
-  code{font-family:var(--mono); font-size:12.5px}
-  @media(max-width:640px){ .row{grid-template-columns:1fr} .row > label{padding-top:0} }
+  code{font:500 13px var(--mono); overflow-wrap:anywhere}
+  @media(max-width:860px){
+    .wrap{padding:0 12px 30px}
+    .wiz{grid-template-columns:minmax(0,1fr); gap:14px}
+    .rail{display:flex; position:relative; overflow-x:auto; scrollbar-width:none}
+    .rail div{flex:none; border-top:0; border-left:0; border-bottom:3px solid transparent}
+    .rail div.on{border-bottom-color:var(--accent)}
+    .card{padding:14px}
+    .row{grid-template-columns:minmax(0,1fr)}
+    .row > label{padding-top:0}
+    .foot{flex-wrap:wrap}
+  }
 </style>
 </head>
 <body>
@@ -301,6 +267,17 @@ const DE = {
   "Filled in automatically after a successful sign-in.":"Wird nach erfolgreicher Anmeldung automatisch gefüllt.",
   "Relative to the app folder. The default is the Synology's ARM64 build.":
     "Relativ zum App-Ordner. Standard ist der ARM64-Build für die Synology.",
+  "After a print, read its layer height, profile and exact filament weight out of the sliced file on the printer's USB drive. Needs a drive in the printer; about 80 KB is read per print.":"Liest nach einem Druck Schichthöhe, Profil und das genaue Filamentgewicht aus der geslicten Datei auf dem USB-Stick des Druckers. Dafür muss ein Stick im Drucker stecken; pro Druck werden rund 80 KB gelesen.",
+  "Also fill in earlier prints":"Auch frühere Drucke nachtragen",
+  "Connection timeout (s)":"Zeitlimit der Verbindung (s)",
+  "Files stay on the drive after the job, so prints from before this was switched on can still be filled in - as long as their file is still there.":"Die Dateien bleiben nach dem Druck auf dem Stick, deshalb lassen sich auch ältere Drucke noch nachtragen – solange ihre Datei noch da ist.",
+  "Name":"Name",
+  "Plug, cloud, camera & slicer":"Steckdose, Cloud, Kamera & Slicer",
+  "Read slicer data from the printer":"Slicer-Daten vom Drucker lesen",
+  "Relay this printer's camera through go2rtc when the camera is enabled. Needs LAN mode live view switched on at the printer.":"Die Kamera dieses Druckers über go2rtc weiterleiten, wenn die Kamera aktiviert ist. Am Drucker muss die LAN-Liveansicht eingeschaltet sein.",
+  "Show its camera":"Kamera anzeigen",
+  "Slicer":"Slicer",
+  "What this printer is called on the page. Empty shows the model.":"Wie dieser Drucker auf der Seite heißt. Leer zeigt das Modell.",
 };
 let lang = localStorage.getItem("bambu-lang") || "de";
 const t = s => (lang === "de" && DE[s]) || s;
@@ -438,6 +415,7 @@ function render(){
     `<div role="listitem" class="${i === step ? "on" : (i < step ? "done" : "")}"${
       i === step ? ' aria-current="step"' : ""}><span>${
       i < step ? "✓" : i + 1}</span>${esc(t(x.title))}</div>`).join("");
+  const on = $("rail").querySelector(".on"); if(on) $("rail").scrollLeft = on.offsetLeft - 40;
   $("stepTitle").textContent = t(LEDE[s.key][0]);
   $("stepLede").textContent  = t(LEDE[s.key][1]);
   $("stepBody").innerHTML = s.key === "db" ? dbStep() : schemaStep(s.key);

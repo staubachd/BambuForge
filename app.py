@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -695,6 +696,7 @@ def _stats_block(printer_id: str | None = None) -> dict:
     dur = eng = pcost = fil = mcost = mpaid = 0.0
     durations = []
     months, models, days = {}, {}, {}
+    materials = set()            # what the history's material filter offers
     rules = {"hand": 0.0, "orders": 0.0, "matrix": 0.0, "default": 0.0}
     measured, dearest = 0, None
     for r in prints:
@@ -739,6 +741,8 @@ def _stats_block(printer_id: str | None = None) -> dict:
         # where the material figures came from: which rule priced each line
         try:
             for ln in json.loads(r.get("filament_detail") or "[]") or []:
+                if ln.get("type"):
+                    materials.add(str(ln["type"]))
                 rules[_rule_bucket(ln.get("rule"))] += float(ln.get("cost") or 0)
         except (TypeError, ValueError):
             pass
@@ -782,6 +786,7 @@ def _stats_block(printer_id: str | None = None) -> dict:
             "material_cost_paid": round(mpaid, 4),
             "total_cost_paid": round(pcost + mpaid, 4),
         },
+        "materials": sorted(materials),
         "by_month": [months[k] for k in sorted(months)][-12:],
         # a year of days; the page slices the window it wants to show
         "by_day": [{**days[k], "energy_wh": round(days[k]["energy_wh"], 1),
@@ -3033,6 +3038,21 @@ def _name_detail_colors(entries: list) -> list:
     return entries
 
 
+def _prints_filter(args) -> dict:
+    """The history's filters out of a query string, see storage._print_filter.
+    Anything that does not parse is left out rather than answered with a 500."""
+    flt = {"q": (args.get("q") or "").strip()[:200],
+           "state": (args.get("state") or "").strip(),
+           "material": (args.get("material") or "").strip()[:40]}
+    for key, name in (("since", "from"), ("until", "to")):
+        v = _num_or_none(args.get(name))
+        if v is not None and math.isfinite(v):
+            flt[key] = v
+    if args.get("grouped") in ("0", "1"):
+        flt["grouped"] = args.get("grouped") == "1"
+    return flt
+
+
 @app.route("/api/prints")
 def api_prints():
     """One page of the print history, newest first.
@@ -3041,6 +3061,9 @@ def api_prints():
     the history can tell "these are all of them" from "there are older ones you
     have not asked for yet" - a group whose members are all older than the first
     page used to just vanish from the page.
+
+    `q`, `state`, `material`, `from`, `to` and `grouped` narrow it down; `total`
+    and `sum` are then about every print that matches, not just this page.
     """
     try:
         limit = int(request.args.get("limit", 60))
@@ -3050,7 +3073,9 @@ def api_prints():
     # ?printer=<id> narrows the history to one printer; without it, all of them
     pid = request.args.get("printer") or None
     names = _printer_names()
-    rows = store.recent_prints(limit=limit, offset=offset, printer_id=pid)
+    flt = _prints_filter(request.args)
+    rows = store.recent_prints(limit=limit, offset=offset, printer_id=pid, flt=flt)
+    summed = store.sum_prints(printer_id=pid, flt=flt)
     for r in rows:
         r["printer_id"] = r.get("printer_id") or printers_mod.PRIMARY
         r["printer_name"] = _printer_label(r["printer_id"], names)
@@ -3071,7 +3096,7 @@ def api_prints():
                 r["filament_detail"] = None
     cost = _cost_block()
     return jsonify({"currency": cost["currency"], "prints": rows,
-                    "offset": max(0, offset), "total": store.count_prints(printer_id=pid),
+                    "offset": max(0, offset), "total": summed["prints"], "sum": summed,
                     "printer": pid,
                     "printers": [{"id": k, "name": v} for k, v in names.items()]})
 
@@ -4484,10 +4509,14 @@ def api_print_group():
 
     One model often takes several prints; grouping is how the history stops
     reading as a flat list of unrelated jobs. Renaming a group is the same call
-    with the same jobs and a different name.
+    with the same jobs and a different name - or with `group`, the name it has
+    now, which means every print in it: the page may have only some of them
+    loaded, and a rename must not split the group.
     """
     data = request.get_json(force=True, silent=True) or {}
     jobs = [str(j).strip() for j in (data.get("job_ids") or []) if str(j).strip()]
+    if data.get("group"):
+        jobs = store.group_jobs(str(data["group"]))
     name = (data.get("name") or "").strip()[:120]
     if not jobs:
         return jsonify({"ok": False, "error": "no prints selected"}), 400

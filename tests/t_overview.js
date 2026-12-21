@@ -24,20 +24,21 @@ const line = sig => {
 };
 
 const ctx = {
-  t: s => s, LANG: "en", ceil2: x => Math.ceil(x * 100) / 100,
+  t: s => s, ico: n => `<svg data-i="${n}"></svg>`, LANG: "en", ceil2: x => Math.ceil(x * 100) / 100,
   ovPrints: [], ovCur: "€", PRINTERS_LIST: [], PRINTERS_LOADED: true,
 };
 vm.createContext(ctx);
 vm.runInContext([
-  grab("const STATE_TOKEN"), line("const BUSY_STATES"), line("const dec"),
+  grab("const STATE_TOKEN"), line("const STATE_TAG"), line("const BUSY_STATES"), line("const dec"),
   line("const multiPrinter"), line("const kgF"),
   line("const ovIsToday"), line("const ovGrams"), line("const ovHm"), line("const ovOnline"),
+  lines.slice(lines.findIndex(l => l.startsWith("const ovWhen")), lines.findIndex(l => l.startsWith("const ovWhen")) + 2).join("\n"),
   grab("function esc("), grab("function money("), grab("function fmtMoney("),
   grab("function fmtEta("), grab("function fmtEnd("), grab("function amsTrays("),
-  grab("function filChip("), grab("function activeTray("), grab("function printerStatus("),
+  grab("function filLine("), grab("function filChip("), grab("function activeTray("), grab("function printerStatus("),
   grab("function printerDot("), grab("function trayTitle("), grab("function fmtDur("),
   grab("function ovLast("), grab("function ovFacts("), grab("function ovBody("),
-  grab("function ovSum("), grab("const NAV = {"),
+  grab("function ovSum("), grab("function ovDay("), grab("const NAV = {"),
   "var STATES = {};",
 ].join("\n"), ctx);
 
@@ -55,7 +56,8 @@ const state = (id, job, extra) => Object.assign({
   printer: {wifi_dbm: -52}, machine: {firmware_update: "01.02.03.00"},
   hms: [], errors: {},
 }, extra || {});
-const html = (p, s) => vm.runInContext("ovBody", ctx)(p, s);
+// the cells of one printer's column, by row
+const html = (p, s) => Object.values(vm.runInContext("ovBody", ctx)(p, s)).join("\n");
 
 // --- printing: progress, times, cost, the spool feeding ---------------------
 const busy = state("p1", {state_label: "Printing", state: "RUNNING", percent: 42, remaining_min: 97,
@@ -67,7 +69,7 @@ const busy = state("p1", {state_label: "Printing", state: "RUNNING", percent: 42
 const T0 = Math.floor(Date.now() / 1000);
 ctx.ovPrints = [{printer_id: "p1", job_id: "9", started_at: T0 - 2 * 3600 - 300, name: "Bracket"}];
 let h = html(P("p1"), busy);
-assert(h.includes(">42<"), "the percent is missing");
+assert(h.includes(">42 %<"), "the percent is missing");
 assert(h.includes("1h 37m"), "the remaining time is missing");
 assert(h.includes("118 / 280"), "the layer is missing");
 assert(!h.includes("<img"), "a job name from the printer was written as markup");
@@ -85,7 +87,7 @@ assert(h.includes(">Sport<") && h.includes("80 %"), "speed or part cooling missi
 assert(h.includes("20 / 48 g") && h.includes("0.31 kWh"), "material or energy of the job missing");
 assert(h.includes("2h 5m"), "how long it has been running is missing: " + h);
 assert(h.includes("-52 dBm") && h.includes("01.02.03.00"), "Wi-Fi or the waiting update missing");
-assert(h.includes("statepill"), "a printing card has no state pill");
+assert(h.includes('class="tag run"'), "a printing column has no state tag");
 assert(h.includes("220°") && h.includes("/ 220°"), "nozzle temperature/target missing");
 console.log("printing: percent, times, layer, stage, changes, cost, material, spools, machine");
 
@@ -100,13 +102,14 @@ const idle = state("p1", {state_label: "Idle", state: "IDLE",
 h = html(P("p1"), idle);
 assert(h.includes("Ready"), "idle is not called Ready");
 assert(h.includes("Hook") && !h.includes("Star"), "the last print is not this printer's own: " + h);
-assert(!h.includes("statepill"), "idle shows the state twice (pill and headline)");
+assert(!vm.runInContext("ovBody", ctx)(P("p1"), idle).head.includes('class="tag'),
+  "idle shows the state twice (tag by the name and headline)");
 assert(!h.includes("€ 9"), "a leftover live cost is shown while idle");
 assert(h.includes("1.23 kWh"), "idle shows no energy for today");
 assert(h.includes("Failed"), "a failed last print is not marked as failed");
 assert(h.includes("12 g") && !h.includes("99 g"), "today's filament is not this printer's own: " + h);
-assert(h.includes("Prints today"), "idle shows nothing of today");
-console.log("idle: Ready, its own last print, no pill, no stale cost");
+assert(h.includes("1 print finished"), "idle shows nothing of today");
+console.log("idle: Ready, its own last print, no tag, no stale cost");
 
 // --- not talking: no figures at all -----------------------------------------
 // printerStatus() reads STATES, as the page does: the card is drawn from the same frame
@@ -136,18 +139,31 @@ const st = vm.runInContext("STATES", ctx);
 st.p1 = busy;
 st.p2 = state("p2", {state_label: "Idle", state: "IDLE"}, {power: {watts: 9.6, today_wh: 766}});
 h = vm.runInContext("ovSum", ctx)();
-assert(h.includes("1 of 2"), "the strip does not count what prints: " + h);
-assert(h.includes("P2: Ready") || h.includes("P2: Idle"), "the strip does not say what the other one does");
-assert(h.includes(fmtEndTxt()) && h.includes("P1 · in 1h 37m"), "next to finish missing: " + h);
 assert(h.includes("190 W") && h.includes("2.00 kWh"), "power now / today not summed: " + h);
-assert(h.includes("€ 0.38") && h.includes("€ 0.91"), "the running prints' cost missing");
-assert(h.includes("2 prints"), "today's finished prints not counted: " + h);
-function fmtEndTxt(){ return vm.runInContext("fmtEnd", ctx)(97); }
-// one printer: the strip is still there, with nothing invented
+assert(h.includes("2 prints finished") && h.includes("111 g"), "today's finished prints not added up: " + h);
+// one printer: the line is still there, with nothing of a second one in it
 ctx.PRINTERS_LIST = [P("p1")];
 h = vm.runInContext("ovSum", ctx)();
-assert(h.includes("1 of 1") && !h.includes("P2"), "one printer's strip is wrong: " + h);
-console.log("strip: printing count, next to finish, power, running cost, today");
+assert(h.includes("180 W") && !h.includes("190 W"), "one printer's line is wrong: " + h);
+console.log("today's line: prints, filament, energy, power now");
+
+// --- the day: one lane a printer, what ran in it, nothing that is not there --
+ctx.PRINTERS_LIST = [P("p1"), P("p2")];
+const N = Math.floor(Date.now() / 1000), D = new Date().setHours(0, 0, 0, 0) / 1000;
+ctx.ovPrints = [
+  {printer_id: "p1", started_at: N - 60, name: "Now <b>"},                          // printing
+  {printer_id: "p2", started_at: N - 60, name: "Ghost"},                            // p2 is idle: not running
+  {printer_id: "p2", started_at: D - 7200, ended_at: D - 3600, name: "Yesterday"},
+  {printer_id: "p2", started_at: D - 3600, ended_at: D + 60, name: "Overnight", final_state: "FAILED"},
+];
+h = vm.runInContext("ovDay", ctx)();
+assert.strictEqual((h.match(/class="lane"/g) || []).length, 2, "not one lane per printer");
+assert(h.includes("Now &lt;b&gt;") && h.includes("job run"), "the running print is not in its lane: " + h);
+assert(!h.includes("Ghost"), "a print the printer no longer knows about is drawn as running");
+assert(!h.includes("Yesterday"), "a print that ended yesterday is drawn into today");
+assert(/job fail"[^>]*left:0\.0%/.test(h), "a print from last night does not start at midnight: " + h);
+assert(![...h.matchAll(/left:([\d.]+)%;width:([\d.]+)%/g)].some(m => +m[1] + +m[2] > 100.11), "a print runs past midnight");
+console.log("the day: a lane each, cut at midnight, no ghosts");
 
 // --- the overview is a tab of its own; Now stays one printer's page ---------
 const NAV = vm.runInContext("NAV", ctx);

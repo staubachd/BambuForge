@@ -81,6 +81,6 @@ const ec = grab("function editCell(");
 if (!/actions/.test(ec)) throw new Error("editCell takes no actions");
 if (!/mousedown[\s\S]{0,120}preventDefault/.test(ec))
   throw new Error("clicking the button would blur the input first and save an empty box");
-if (!/class="wbtn cell-act"/.test(ec)) throw new Error("no button markup in editCell");
+if (!/class="wbtn sm cell-act"/.test(ec)) throw new Error("no button markup in editCell");
 console.log("editCell renders action buttons, and blur cannot fire before the click");
 console.log("ok");

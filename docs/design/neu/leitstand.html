@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Entwurf A · Leitstand</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
+<style>
+/* A · Leitstand: dicht, kühl, dunkel gedacht. Rahmen immer dunkel, Signalgelb nur für das, was läuft. */
+:root{--rahmen:#14191d;--rahmen2:#1e262c;--rtext:#e9eef1;--rtext2:#98a6af;--sig:#ffd02e;--siginv:#17191a;
+ --bg:#e6eaec;--fl:#f8fafa;--fl2:#eef1f3;--li:#cfd6da;--li2:#aeb9bf;--tx:#12181c;--tx2:#48555d;--spur:#c4cdd2;--balken:#24303a;--gut:#1a7046;--schlecht:#b3261e;
+ --z1:12px;--z2:13px;--z3:14px;--z4:16px;--z5:20px;--z6:30px;color-scheme:light}
+[data-theme=dark]{--bg:#0f1316;--fl:#171d21;--fl2:#1f272c;--li:#2a343a;--li2:#46545c;--tx:#e9eef1;--tx2:#98a6af;--spur:#2f3a41;--balken:var(--sig);--gut:#62cf94;--schlecht:#ff8a7e;color-scheme:dark}
+*{box-sizing:border-box;font-variant-numeric:lining-nums tabular-nums}body{margin:0;background:var(--bg);color:var(--tx);font:500 var(--z3)/1.4 Barlow,system-ui,sans-serif}
+::selection{background:var(--sig);color:var(--siginv)}:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
+a{color:inherit;text-decoration:none}button,input,select{font:inherit;color:inherit}h2,h3{margin:0;font-size:var(--z4);font-weight:600}
+.app{display:grid;grid-template-columns:84px 1fr;min-height:100vh}
+.rail{position:sticky;top:0;height:100vh;background:var(--rahmen);color:var(--rtext2);display:flex;flex-direction:column;align-items:stretch;padding:12px 8px;gap:4px}
+.rail .logo{display:grid;place-items:center;height:44px;margin-bottom:12px}
+.rail a{display:grid;justify-items:center;gap:4px;padding:10px 2px;border-radius:4px;font-size:var(--z1);cursor:pointer}
+.rail a:hover{color:var(--rtext);background:var(--rahmen2)}.rail a.on{background:var(--sig);color:var(--siginv);font-weight:600}.rail a:last-child{margin-top:auto}
+.band{position:sticky;top:0;z-index:5;background:var(--rahmen);color:var(--rtext);display:grid;grid-template-columns:1fr 1fr auto;height:68px}
+.st{display:grid;grid-template-columns:auto 1fr auto;align-content:center;column-gap:14px;padding:0 20px;border-left:1px solid var(--rahmen2);position:relative;cursor:pointer}
+.st:hover{background:var(--rahmen2)}.st b{font:700 var(--z5)/1 "Barlow Semi Condensed"}.st .j{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--rtext2);align-self:end}
+.st .r{font:600 var(--z5)/1 "Barlow Semi Condensed"}.st .r small{font:500 var(--z2) Barlow;color:var(--rtext2)}
+.st i{position:absolute;left:0;bottom:0;height:4px;background:var(--sig)}.st::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--rahmen2);z-index:0}.st i{z-index:1}
+.tools{display:flex;align-items:center;gap:8px;padding:0 20px;border-left:1px solid var(--rahmen2)}
+.knopf{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:4px;border:1px solid var(--li2);background:var(--fl);cursor:pointer;font-weight:600}
+.knopf:hover{border-color:var(--tx2)}.tools .knopf{background:none;border-color:#3b474f}.knopf.rot{color:var(--schlecht)}
+.seg{display:inline-flex;height:34px;border:1px solid var(--li2);border-radius:4px;overflow:hidden;background:var(--fl)}.seg button{border:0;background:none;padding:0 12px;cursor:pointer;color:var(--tx2);font-weight:600}
+.seg button+button{border-left:1px solid var(--li)}.seg .on{background:var(--tx);color:var(--fl)}.tools .seg{background:none;border-color:#3b474f}.tools .seg button{color:var(--rtext2);border-color:#3b474f}.tools .seg .on{background:#3b474f;color:#fff}
+.tabs{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid var(--li);background:var(--fl)}
+.tabs a{padding:13px 14px 11px;color:var(--tx2);font-weight:600;border-bottom:3px solid transparent;cursor:pointer}.tabs a:hover{color:var(--tx)}.tabs a.on{color:var(--tx);border-color:var(--balken)}
+main{padding:18px 24px;max-width:1800px}.pan{background:var(--fl);border:1px solid var(--li);border-radius:4px}
+.pan>header{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--li)}.pan>header .m{color:var(--tx2)}.rechts{margin-left:auto}
+.bar{height:8px;background:var(--spur);border-radius:1px;position:relative;overflow:hidden}.bar i{display:block;height:100%;background:var(--balken)}
+.f{display:inline-block;width:13px;height:13px;border-radius:2px;border:1px solid var(--li2);vertical-align:-2px}
+/* Überblick: Vergleichstabelle */
+table{border-collapse:collapse;width:100%}.vgl td,.vgl th{padding:9px 18px;text-align:left;border-top:1px solid var(--li);vertical-align:middle}.vgl tr:first-child>*{border-top:0}
+.vgl th{width:170px;color:var(--tx2);font-weight:500}.vgl td{width:calc(50% - 85px);border-left:1px solid var(--li)}.vgl td b{font-weight:600}
+.gross{font:700 var(--z6)/1 "Barlow Semi Condensed"}.zeile{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}.zeile .m,.m{color:var(--tx2)}
+.sp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.sp div{border:1px solid var(--li);border-radius:3px;padding:6px 9px;display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:center}.sp .akt{border-color:var(--tx);box-shadow:inset 0 0 0 1px var(--tx)}
+.sp small{grid-column:2;color:var(--tx2);font-size:var(--z1)}.sp .hoch{grid-row:1/3;width:12px;height:32px;background:var(--spur);border:1px solid var(--li2);display:flex;align-items:flex-end;border-radius:2px}.sp .hoch i{width:100%}
+.tl{position:relative;margin:6px 16px 14px 76px;padding-top:22px}.tl .sp2{position:relative;height:34px;margin-top:6px;background:var(--fl2)}.tl .sp2>span{position:absolute;left:-60px;top:7px;font-weight:600}
+.tl .bl{position:absolute;top:0;bottom:0;background:var(--spur);padding:7px 9px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-right:2px solid var(--fl)}
+.tl .bl.lauf{background:linear-gradient(90deg,var(--balken) var(--p),color-mix(in srgb,var(--balken) 28%,var(--fl)) var(--p));color:var(--fl)}[data-theme=dark] .tl .bl.lauf{color:var(--siginv)}
+.tl .std{position:absolute;top:0;font-size:var(--z1);color:var(--tx2);transform:translateX(-50%)}.tl .now{position:absolute;top:16px;bottom:-4px;width:2px;background:var(--schlecht);z-index:2}
+/* Jetzt */
+.jz{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:14px}.in{padding:16px}
+.werte{display:grid;grid-template-columns:repeat(5,auto);gap:4px 22px;margin:16px 0}.werte dt{color:var(--tx2);grid-row:1}.werte dd{margin:0;font:600 var(--z5)/1.2 "Barlow Semi Condensed"}
+.stapel{display:flex;height:46px;gap:1px;margin:14px 0 4px}.stapel i{flex:1;display:flex;flex-direction:column}.stapel u{flex:1;background:var(--spur)}
+.reihe td{padding:9px 0;border-top:1px solid var(--li)}.reihe tr:first-child td{border-top:0}.reihe td:last-child{text-align:right;font-weight:600}
+.temp{display:grid;grid-template-columns:70px 62px 1fr 56px;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--li)}.temp:first-child{border:0}.temp b{font:600 var(--z5)/1 "Barlow Semi Condensed"}
+/* Verlauf */
+.leiste{display:flex;gap:8px;padding:10px 16px;border-bottom:1px solid var(--li);flex-wrap:wrap}.such{flex:1;min-width:220px;display:flex;align-items:center;gap:8px;height:34px;padding:0 11px;border:1px solid var(--li2);border-radius:4px;background:var(--bg)}.such input{border:0;outline:0;background:none;flex:1}.such input::placeholder{color:var(--tx2);opacity:1}
+select{height:34px;border:1px solid var(--li2);border-radius:4px;background:var(--fl);padding:0 8px;font-weight:600}
+.vt th{position:sticky;top:68px;background:var(--fl2);color:var(--tx2);font-size:var(--z2);font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--li2);white-space:nowrap}.vt td{padding:0 10px;height:38px;border-bottom:1px solid var(--li);white-space:nowrap}
+.vt .n{text-align:right}.vt tbody tr:hover{background:var(--fl2)}.vt .nm{font-weight:600;max-width:0;width:99%;overflow:hidden;text-overflow:ellipsis}.vt .nm span{color:var(--tx2);font-weight:500;margin-left:8px}.vt b{font-weight:700}
+.vt .grp td{background:var(--fl2);font-weight:600}.e-fertig{color:var(--gut)}.e-fehlgeschlagen{color:var(--schlecht);font-weight:600}.e-läuft{background:var(--sig);color:var(--siginv);padding:2px 7px;border-radius:3px;font-weight:600}
+.kopf{display:grid;grid-template-columns:auto 1fr;gap:28px;padding:14px 16px;align-items:end}.kz{display:grid;grid-template-columns:auto auto;gap:10px 26px}.kz b{display:block;font:700 var(--z5)/1.1 "Barlow Semi Condensed"}
+.tg{display:flex;align-items:flex-end;gap:2px;height:84px;border-bottom:1px solid var(--li2)}.tg i{flex:1;background:var(--balken);min-width:2px}.tg i:hover{opacity:.6}
+@media(max-width:1000px){.app{grid-template-columns:1fr}.rail{position:static;height:auto;flex-direction:row;overflow:auto}.band{grid-template-columns:1fr;height:auto;position:static}.st{padding:12px 16px}.tools{padding:10px 16px;border:0}.jz,.kopf{grid-template-columns:1fr}.tabs{overflow:auto}main{padding:12px}.pan{overflow:auto}.vt th{position:static}}
+</style></head><body><div class="app">
+<nav class="rail" id="rail"></nav><div><div class="band" id="band"></div><nav class="tabs" id="t1"></nav><main id="m"></main></div></div>
+<script src="daten.js"></script><script>
+const X = DRUCKER[0], $ = i => document.getElementById(i);
+$("rail").innerHTML = `<span class="logo">${LOGO(30)}</span><a href="#ueberblick" data-auch="jetzt">${I("drucker",22)}Drucker</a><a href="#verlauf">${I("drucke",22)}Drucke</a><a>${I("filament",22)}Filament</a><a>${I("werkstatt",22)}Werkstatt</a><a>${I("welt",22)}MakerWorld</a><a>${I("zahnrad",22)}<span style="font-size:11px">Einstellungen</span></a>`;
+$("band").innerHTML = DRUCKER.map(d=>`<a class="st" href="#jetzt"><b>${d.name}</b><span class="j">${d.auftrag}</span><span class="r">${d.pct} % <small>· ${d.rest} · fertig ${d.ende}</small></span><i style="width:${d.pct}%"></i></a>`).join("")
+ + `<div class="tools"><span class="seg" title="Aufzeichnung"><button class="on">Auto</button><button>An</button><button>Aus</button></span><button class="knopf" title="Warnungen">${I("ok",16)}0</button><button class="knopf" title="Kammerlicht">${I("licht",16)}</button></div>`;
+$("t1").innerHTML = `<span data-view="ueberblick" style="display:contents">T</span>`;
+const tabs = v => v==="verlauf" ? `<a href="#verlauf">Verlauf</a><a>Statistik</a>` : `<a href="#ueberblick">Überblick</a><a href="#jetzt">Jetzt</a><a>Hardware</a><a>USB-Stick</a><a>Rohdaten</a><a>Live</a>`;
+$("t1").outerHTML = `<nav class="tabs" data-view="ueberblick">${tabs()}</nav><nav class="tabs" data-view="jetzt">${tabs()}</nav><nav class="tabs" data-view="verlauf">${tabs("verlauf")}</nav>`;
+const zeile = (k, f) => `<tr><th>${k}</th>${DRUCKER.map(d=>`<td>${f(d)}</td>`).join("")}</tr>`;
+const f = c => c ? `<i class="f" style="background:${hex(c)}"></i>` : "";
+const bl = d => HEUTE[d.id].map(([a,b,n,l])=>`<div class="bl${l?" lauf":""}" style="left:${a/24*100}%;width:${(b-a)/24*100}%;--p:${(JETZT-a)/(b-a)*100}%">${n}</div>`).join("");
+$("m").innerHTML = `
+<section data-view="ueberblick"><div class="pan"><table class="vgl">
+${zeile("", d=>`<h2 style="font-size:20px">${d.name}</h2>`)}
+${zeile("Auftrag", d=>`<b>${d.auftrag}</b>`)}
+${zeile("Fortschritt", d=>`<div class="zeile"><span class="gross">${d.pct} %</span><span>noch <b>${d.rest}</b></span><span>fertig um <b>${d.ende}</b></span><span class="m">läuft seit ${d.start}</span></div><div class="bar" style="margin-top:9px"><i style="width:${d.pct}%"></i></div>`)}
+${zeile("Schicht", d=>`<b>${d.schicht} / ${d.schichten}</b> <span class="m">· ${d.hoehe} · Filamentwechsel ${d.wechsel.join(" / ")}</span>`)}
+${zeile("Temperaturen", d=>`<div class="zeile">${d.temps.map(t=>`<span><span class="m">${t[0]}</span> <b>${t[1]}°</b>${t[2]?`<span class="m"> / ${t[2]}°</span>`:""}</span>`).join("")}</div>`)}
+${zeile("Spulen", d=>`<div class="sp">${d.spulen.map(s=>`<div class="${s[0]===d.aktiv?"akt":""}"><span class="hoch"><i style="height:${s[3]}%;background:${s[2]?hex(s[2]):"none"}"></i></span><b>${s[1]||"leer"}</b><small>${s[1]?`Fach ${s[0]} · ${s[3]} %`:`Fach ${s[0]}`}</small></div>`).join("")}</div>`)}
+${zeile("AMS-Feuchte", d=>d.feuchte)}
+${zeile("Strom", d=>`<b>${d.watt} W</b> <span class="m">· heute ${d.heute}</span>`)}
+${zeile("Kosten", d=>`<b>${d.bisher}</b> bisher <span class="m">· ≈ ${d.gesamt} am Ende · Material ${d.material}</span>`)}
+${zeile("Maschine", d=>`<span class="m">Tempo ${d.tempo} · Lüfter ${d.kuehlung} % · Düse ${d.duese} · WLAN ${d.wlan}</span>`)}
+</table></div>
+<div class="pan" style="margin-top:14px"><header><h3>Heute</h3><span class="m">3 Drucke fertig · 11h 47m · 301 g</span></header><div class="tl">
+${[0,3,6,9,12,15,18,21,24].map(h=>`<span class="std" style="left:${h/24*100}%">${h}:00</span>`).join("")}<span class="now" style="left:${JETZT/24*100}%"></span>
+${DRUCKER.map(d=>`<div class="sp2"><span>${d.name}</span>${bl(d)}</div>`).join("")}</div></div></section>
+
+<section data-view="jetzt"><div class="jz">
+<div class="pan"><header><h2>${X.auftrag}</h2><a class="rechts m" style="cursor:pointer">MakerWorld ${I("raus",14)}</a></header><div class="in">
+<div class="zeile"><span class="gross" style="font-size:64px">${X.pct} %</span><span style="font-size:16px">noch <b>${X.rest}</b><br><span class="m">fertig um</span> <b>${X.ende}</b></span></div>
+<div class="stapel" title="Schichten in den Farben der Spulen">${Array.from({length:80},(_,i)=>{const s=i*3;return `<i>${SCHICHTFARBEN(s).map(c=>`<u style="${s<=X.schicht?`background:${hex(c)}`:""}"></u>`).join("")}</i>`}).join("")}</div>
+<div class="bar"><i style="width:${X.pct}%"></i></div>
+<dl class="werte"><dt>Schicht</dt><dd>${X.schicht} / ${X.schichten}</dd><dt>Wechsel</dt><dd>${X.wechsel.join(" / ")}</dd><dt>Höhe</dt><dd>${X.hoehe}</dd><dt>Tempo</dt><dd>100 %</dd><dt>Lüfter</dt><dd>${X.kuehlung} %</dd></dl>
+<div class="zeile" style="align-items:center;gap:8px"><button class="knopf">${I("pause",16)}Pause</button><button class="knopf rot">${I("stopp",16)}Stopp</button><span class="seg rechts"><button>Leise</button><button class="on">Standard</button><button>Sport</button><button>Extrem</button></span></div></div></div>
+<div class="pan"><header><h3>Temperaturen</h3></header><div class="in" style="padding-top:4px">${X.temps.map(t=>`<div class="temp"><span class="m">${t[0]}</span><b>${t[1]} °C</b><div class="bar"><i style="width:${t[1]/t[3]*100}%"></i></div><span class="m">${t[2]?"Ziel "+t[2]:"—"}</span></div>`).join("")}
+<svg viewBox="0 0 400 96" style="width:100%;margin-top:10px;display:block" role="img" aria-label="Verlauf der letzten Stunde">${[0,32,64,95].map(y=>`<path d="M0 ${y+.5}H400" stroke="var(--li)"/>`).join("")}<path d="M0 26 40 25 80 27 120 26 160 60 175 62 190 28 240 26 400 26" fill="none" stroke="var(--balken)" stroke-width="2"/><path d="M0 74 400 73" fill="none" stroke="var(--tx2)" stroke-width="2"/><path d="M0 88Q200 80 400 82" fill="none" stroke="var(--li2)" stroke-width="2"/></svg><div class="m" style="display:flex;justify-content:space-between;font-size:12px"><span>14:23</span><span>15:23</span></div></div></div>
+<div class="pan"><header><h3>Kosten</h3><span class="m rechts">${X.watt} W jetzt</span></header><div class="in"><div class="zeile"><span class="gross">${X.bisher}</span><span class="m">≈ ${X.gesamt} am Ende</span></div>
+<table class="reihe" style="margin-top:12px"><tr><td>Material <span class="m">${X.material}</span></td><td>${X.matEur}</td></tr><tr><td>Strom <span class="m">${X.energie}</span></td><td>${X.stromEur}</td></tr><tr><td>${f("gruen")} Fach 4, PETG <span class="m">128 g</span></td><td>2,82 €</td></tr><tr><td>${f("weiss")} Fach 1, PLA <span class="m">36 g</span></td><td>0,72 €</td></tr><tr><td>Letztes Mal <span class="m">${X.zuletzt[0]}</span></td><td>${X.zuletzt[1]}</td></tr></table></div></div></div>
+<div class="pan" style="margin-top:14px"><header><h3>AMS</h3><span class="m">Feuchte ${X.feuchte} · 1,86 kg übrig</span></header><div class="in sp" style="gap:12px">${X.spulen.map(s=>`<div class="${s[0]===X.aktiv?"akt":""}" style="padding:12px"><span class="hoch" style="width:22px;height:54px;grid-row:1/4"><i style="height:${s[3]}%;background:${hex(s[2])}"></i></span><b>${s[1]}</b><small>${fname(s[2])}</small><small>Fach ${s[0]} · ${s[4]} übrig${s[3]<15?` · <b class="e-fehlgeschlagen">wenig</b>`:""}</small></div>`).join("")}</div></div></section>
+
+<section data-view="verlauf"><div class="pan"><div class="kopf"><div class="kz"><span><b>${SUMME.drucke}</b><span class="m">Drucke, 90 Tage</span></span><span><b>${SUMME.kosten}</b><span class="m">Ø ${SUMME.schnitt}</span></span><span><b>${SUMME.filament}</b><span class="m">Filament</span></span><span><b>${SUMME.energie}</b><span class="m">Energie</span></span></div>
+<div><div class="tg">${TAGE.map((t,i)=>`<i style="height:${t.length*14}%" title="${TAGDATUM(i)} · ${t.length} Drucke"></i>`).join("")}</div><div class="m" style="display:flex;justify-content:space-between;font-size:12px;margin-top:4px"><span>${TAGDATUM(0)}</span><span>${TAGDATUM(30)}</span><span>${TAGDATUM(60)}</span><span>${TAGDATUM(89)}</span></div></div></div>
+<div class="leiste" style="border-top:1px solid var(--li)"><label class="such">${I("lupe",16)}<input placeholder="Name, Modell, Datei oder Gruppe suchen…"></label><select><option>Alle Drucker</option></select><select><option>Jedes Ergebnis</option></select><select><option>Jedes Material</option></select><select><option>Letzte 90 Tage</option></select><span class="seg"><button class="on">Zeitachse</button><button>Gruppen</button></span></div>
+<table class="vt"><thead><tr><th>Start</th><th>Drucker</th><th>Auftrag</th><th>Farben</th><th>Ergebnis</th><th class="n">Schichten</th><th class="n">Dauer</th><th class="n">Energie</th><th class="n">Filament</th><th class="n">Strom</th><th class="n">Material</th><th class="n">Gesamt</th></tr></thead><tbody>
+${V.filter((r,i)=>!r.gruppe || V.findIndex(x=>x.gruppe===r.gruppe)===i).flatMap(r=>r.gruppe?V.filter(x=>x.gruppe===r.gruppe):[r]).map((r,i,a)=>`${r.gruppe && (!i || a[i-1].gruppe!==r.gruppe) ? `<tr class="grp"><td colspan="12">${I("zu",14)} ${r.gruppe} <span class="m">· ${V.filter(x=>x.gruppe===r.gruppe).length} Drucke</span></td></tr>`:""}<tr><td>${r.tag} <span class="m">${r.zeit}</span></td><td>${r.drucker}</td><td class="nm" title="${r.name}">${r.name}<span>${r.datei}</span></td><td>${r.farben.map(f).join(" ")}</td><td><span class="e-${r.erg}">${r.erg}</span></td><td class="n">${r.sch} <span class="m">× ${r.lh}</span></td><td class="n">${r.dauer}</td><td class="n">${r.wh} Wh</td><td class="n">${r.g?r.g+" g":"—"}</td><td class="n">${r.strom} €</td><td class="n">${r.mat?r.mat+" €":"—"}</td><td class="n"><b>${r.ges} €</b></td></tr>`).join("")}</tbody></table></div></section>`;
+start("leitstand", true);
+</script></body></html>

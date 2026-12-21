@@ -321,6 +321,10 @@ class Storage:
             # check_same_thread=False: the MQTT thread writes, Flask threads read
             self._conn = sqlite3.connect(path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
+            # sqlite's own LOWER only knows ASCII, so a search for "tür" would
+            # not find "TÜR"; the servers' LOWER does umlauts by itself
+            self._conn.create_function(
+                "LOWER", 1, lambda v: None if v is None else str(v).lower())
             self._connect = lambda: self._conn
         self.counts = collections.Counter()   # statement tag -> how many
         self._counts_lock = threading.Lock()
@@ -459,6 +463,57 @@ class Storage:
             return "", []
         return (f" AND COALESCE(printer_id, '{DEFAULT_PRINTER}') = {self.ph}",
                 [str(printer_id)])
+
+    # What a search in the history looks at: the user's own name, the model's
+    # title, the file's name and the group.
+    _SEARCH_COLS = ("label", "design_title", "name", "pgroup")
+    # What the history calls a print: a row without an end is still running (or
+    # was never seen to end), whatever its last state says.
+    _RESULT_SQL = {
+        "running": "ended_at IS NULL",
+        "finished": "ended_at IS NOT NULL AND final_state = 'FINISH'",
+        "failed": "ended_at IS NOT NULL AND final_state = 'FAILED'",
+    }
+
+    def _print_filter(self, printer_id: str | None = None,
+                      flt: dict | None = None) -> tuple[str, list]:
+        """(' AND ...', params) for a listing of prints: one printer, and the
+        history's filters. `flt` keys, all optional: q (every word has to turn
+        up somewhere in _SEARCH_COLS), state (a _RESULT_SQL key), material (the
+        exact type, "PLA" is not "PLA-CF"), since / until (epoch seconds,
+        until exclusive), grouped (True: only prints in a group, False: only
+        prints in none)."""
+        where, params = self._printer_filter(printer_id)
+        flt = flt or {}
+
+        def like(text: str) -> str:
+            # typed text is text: % and _ are not wildcards here
+            for ch in "!%_":
+                text = text.replace(ch, "!" + ch)
+            return f"%{text}%"
+
+        for word in str(flt.get("q") or "").split()[:8]:
+            where += " AND (" + " OR ".join(
+                f"LOWER(COALESCE({c}, '')) LIKE {self.ph} ESCAPE '!'"
+                for c in self._SEARCH_COLS) + ")"
+            params += [like(word.lower())] * len(self._SEARCH_COLS)
+        if flt.get("state") in self._RESULT_SQL:
+            where += f" AND {self._RESULT_SQL[flt['state']]}"
+        if flt.get("material"):
+            # the per-slot list is stored as json.dumps wrote it; the closing
+            # quote is what keeps PLA from matching PLA-CF
+            where += f" AND filament_detail LIKE {self.ph} ESCAPE '!'"
+            params.append(like(f'"type": "{flt["material"]}"'))
+        if flt.get("since") is not None:
+            where += f" AND started_at >= {self.ph}"
+            params.append(float(flt["since"]))
+        if flt.get("until") is not None:
+            where += f" AND started_at < {self.ph}"
+            params.append(float(flt["until"]))
+        if flt.get("grouped") is not None:
+            where += (" AND COALESCE(pgroup, '') <> ''" if flt["grouped"]
+                      else " AND COALESCE(pgroup, '') = ''")
+        return where, params
 
     # Samples are held in memory and written together. On the NAS every commit
     # is an fsync of MariaDB's redo log, and on btrfs each of those rewrites a
@@ -638,6 +693,17 @@ class Storage:
             cur.close(); conn.close()
         return n
 
+    def group_jobs(self, name: str) -> list[str]:
+        """The job ids of every print in one group. Compared here and not in SQL
+        alone: MariaDB takes "Vase" and "vase" for the same text, and they are
+        two groups."""
+        conn, cur = self._cursor()
+        cur.execute(f"SELECT job_id, pgroup FROM prints WHERE pgroup={self.ph}", (name,))
+        out = [r[0] for r in cur.fetchall() if r[1] == name]
+        if self.backend != "sqlite":
+            cur.close(); conn.close()
+        return out
+
     def delete_print(self, job_id: str) -> bool:
         """Drop one print from the history for good. Telemetry samples are left
         alone: that table is a plain time series, not owned by any single job."""
@@ -661,13 +727,28 @@ class Storage:
             cur.close(); conn.close()
         return int(row[0] or 0) if row else 0
 
+    def sum_prints(self, printer_id: str | None = None,
+                   flt: dict | None = None) -> dict:
+        """What every print a listing matches adds up to, on whatever page."""
+        where, params = self._print_filter(printer_id, flt)
+        conn, cur = self._cursor()
+        cur.execute("SELECT COUNT(*), SUM(energy_wh), "
+                    "SUM(COALESCE(cost, 0) + COALESCE(filament_cost, 0)) "
+                    "FROM prints WHERE 1=1" + where, params)
+        n, wh, cost = cur.fetchone()
+        if self.backend != "sqlite":
+            cur.close(); conn.close()
+        return {"prints": int(n or 0), "energy_wh": round(float(wh or 0), 1),
+                "total_cost": round(float(cost or 0), 4)}
+
     def recent_prints(self, limit: int = 60, offset: int = 0,
-                      printer_id: str | None = None) -> list[dict]:
+                      printer_id: str | None = None,
+                      flt: dict | None = None) -> list[dict]:
         # cast + clamp: never interpolate raw input. The ceiling is a guard, not
         # a page size - the listing pages through it with `offset`.
         limit = max(1, min(int(limit), PRINT_PAGE_MAX))
         offset = max(0, int(offset))
-        where, params = self._printer_filter(printer_id)
+        where, params = self._print_filter(printer_id, flt)
         conn, cur = self._cursor()
         cur.execute(f"SELECT {','.join(PRINT_COLS)} FROM prints WHERE 1=1{where} "
                     f"ORDER BY started_at DESC LIMIT {limit} OFFSET {offset}", params)

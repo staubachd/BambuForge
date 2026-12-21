@@ -35,10 +35,10 @@ CITED = {
     299: 'dialect["blob"]',
     300: 'dialect["server"]',
     316: "FOUND_ROWS",
-    351: 'dialect["inline_index"]',
-    447: 'dialect["columns"]',
-    1024: "REPLACE INTO settings",
-    1035: "REPLACE INTO hms_ack",
+    355: 'dialect["inline_index"]',
+    451: 'dialect["columns"]',
+    1105: "REPLACE INTO settings",
+    1116: "REPLACE INTO hms_ack",
 }
 # A link's visible label names a line too, and the two rot independently: a
 # bulk update of the hrefs left "[storage.py:717](storage.py#L812)" behind,
