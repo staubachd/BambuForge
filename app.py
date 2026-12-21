@@ -4082,6 +4082,9 @@ def _mw_trays(p=None) -> list[dict]:
         if tr.get("type"):
             out.append({**tr, "label": "Ext"})
     for tr in out:
+        # the AMS says '#RRGGBB', profiles and the shelf 'RRGGBB': one spelling,
+        # or no loaded spool ever matches
+        tr["color"] = filament_catalog.norm_color(tr.get("color"))
         fk = _canon_fkey(filament_catalog.key(tr.get("filament_id"), tr.get("color"),
                                               tr.get("type")))
         v, p, c = _FIL_NAMES.get(fk, (None, None, None))

@@ -142,12 +142,13 @@ class _Cfg:
 
 app.CFG = _Cfg(app.CFG)
 
-# what is loaded: a white and a near-black PLA, and a PETG in an unrelated colour
+# what is loaded: a white and a near-black PLA, and a PETG in an unrelated colour.
+# The colours are spelled the way bambu_state hands them over, with the "#"
 with app._state_lock:
     app._state["ams"] = {"units": [{"id": 0, "trays": [
-        {"id": 0, "type": "PLA", "color": "FFFFFF", "filament_id": "GFA00", "grams_left": 800},
-        {"id": 1, "type": "PLA", "color": "000000", "filament_id": "GFA00", "grams_left": 10},
-        {"id": 2, "type": "PETG", "color": "00FF00", "filament_id": "GFG00", "grams_left": 500},
+        {"id": 0, "type": "PLA", "color": "#FFFFFF", "filament_id": "GFA00", "grams_left": 800},
+        {"id": 1, "type": "PLA", "color": "#000000", "filament_id": "GFA00", "grams_left": 10},
+        {"id": 2, "type": "PETG", "color": "#00FF00", "filament_id": "GFG00", "grams_left": 500},
     ]}], "external": []}
 
 r = c.get("/api/mw/design/111")
@@ -175,6 +176,7 @@ print("the X2D profile first, then the one Bambu re-sliced for it, with its own 
 w, b = p1s["filaments"]
 assert w["ams"]["slot"] == "1" and w["ams"]["level"] == "same", w
 assert b["ams"]["slot"] == "2" and b["ams"]["level"] == "same", b      # 101010 vs 000000
+assert w["ams"]["color"] == "FFFFFF", "the page puts the # in front itself"
 assert b["ams"]["short"], "19 g wanted, 10 g left, and nothing said"
 assert p1s["all_loaded"]
 print("white and black found in slots 1 and 2; the black one is flagged as running short")
