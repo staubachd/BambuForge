@@ -33,6 +33,7 @@
     --cond:"Barlow Semi Condensed",Barlow,system-ui,sans-serif;
     --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
     --band:68px;            /* height of the printer band; table heads stop below it */
+    --page:1800px;          /* widest the page gets; centred beyond that */
   }
   :root:root{
     /* light: the same warm greys as the dark theme, inverted to paper. The heat
@@ -70,6 +71,8 @@
   /* ---------- base ---------- */
   *{box-sizing:border-box; font-variant-numeric:lining-nums tabular-nums}
   [hidden]{display:none !important}
+  /* room for the scrollbar on every page, or centred pages shift when it comes and goes */
+  html{scrollbar-gutter:stable}
   body{margin:0; background:var(--bg); color:var(--text);
     font:500 var(--t3)/1.4 var(--sans); -webkit-font-smoothing:antialiased}
   ::selection{background:var(--accent); color:var(--accent-ink)}
@@ -128,7 +131,9 @@
   .recdot{width:8px; height:8px; border-radius:50%; background:var(--border-strong)}
   .recdot.live{background:var(--danger)}
 
-  .tabs{display:flex; align-items:center; gap:4px 12px; min-height:47px; padding:0 24px;
+  .tabs{display:flex; align-items:center; gap:4px 12px; min-height:47px;
+    /* on a wide screen the tabs start where the centred page starts */
+    padding:0 max(24px, (100% - var(--page)) / 2 + 24px);
     background:var(--surface); border-bottom:1px solid var(--border)}
   .subnav{display:flex; gap:4px}
   .subnav button{padding:13px 14px 11px; border:0; border-bottom:3px solid transparent; background:none;
@@ -137,7 +142,7 @@
   .subnav button.on{color:var(--text); border-color:var(--accent)}
   .tabs .seg{margin-left:auto}
 
-  main{max-width:1800px; padding:18px 24px 40px}
+  main{max-width:var(--page); margin:0 auto; padding:18px 24px 40px}
   .dash.view{display:none; gap:14px; grid-template-columns:minmax(0,1fr)}
   .dash.view.on{display:grid}
 
