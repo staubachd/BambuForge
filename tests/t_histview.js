@@ -34,6 +34,8 @@ vm.createContext(ctx);
 // panel is exercised with the real precedence and the real formatting
 // ceil2 is a one-liner, so it is taken by its line rather than grabbed
 vm.runInContext(lines.find(l => l.startsWith("function ceil2(")), ctx);
+{ const i = lines.findIndex(l => l.startsWith("const slotName"));
+  vm.runInContext(lines.slice(i, i + 2).join("\n"), ctx); }
 for (const fn of ["function paidDiffers(", "function fmtLH(", "function lhOf(", "function fmtMin(",
                   "function sliceBlock(", "function slotLine(",
                   "function mwBriefBlock(", "function detailRow("]) {
@@ -116,6 +118,8 @@ console.log("a hand-corrected weight is what the detail shows");
 // repeat. The swatch, the name and the copyable code all have to survive.
 const SLOT = {slot: 1, brand: "Bambu", type: "PLA", grams: 28.3,
               color: "AA0000", color_name: "Scarlet Red"};
+h = detail({...BASE, filament_detail: [{...SLOT, slot: 129}]});
+if (!/Slot HT-A /.test(h)) throw new Error("a print from the AMS HT does not say so");
 h = detail({...BASE, filament_detail: [SLOT]});
 // The stored hex has no '#'. Written into a custom property as-is it is invalid
 // at computed-value time and every swatch renders colourless - which is exactly

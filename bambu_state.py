@@ -155,6 +155,56 @@ def _trays(ams_unit: dict) -> list[dict]:
     return out
 
 
+# --- which AMS, which tray ---
+# A tray's own id restarts at 0 in every unit, so on its own it names nothing
+# once there are two. The printer counts straight through: units 0-3 have four
+# trays each (0-15), an AMS HT has one and reports itself as unit 128 and up,
+# its tray being that same number. `slot` below is that count plus one: 1-4 for
+# the first AMS, 5-8 for the second, 129 for the first AMS HT.
+AMS_HT_FIRST = 128
+
+
+def tray_no(ams_id: int, tray_id: int) -> int:
+    """The printer's machine-wide tray number (0-based) - what tray_now holds."""
+    return ams_id if ams_id >= AMS_HT_FIRST else ams_id * 4 + tray_id
+
+
+def unit_label(ams_id: int) -> str:
+    """The name the printer and the slicer give a unit: A, B, ... or HT-A."""
+    return ("HT-" + chr(65 + ams_id - AMS_HT_FIRST) if ams_id >= AMS_HT_FIRST
+            else chr(65 + ams_id))
+
+
+def _nozzle_trays(extruder: dict) -> dict | None:
+    """{now, tar, pre} from a two-nozzle machine's own nozzles, or None when the
+    report has no such thing.
+
+    There each nozzle says what it holds as AMS id << 8 | tray, unit included.
+    tray_now is one number for both nozzles and is not certain to carry the unit
+    on these machines, so with a second AMS it could point at the wrong one.
+    `state` says which nozzle is in use (bits 4-7) and which is next (8-11).
+    """
+    info = {_num(e.get("id"), i): e for i, e in enumerate(extruder.get("info") or [])}
+    state = _num(extruder.get("state"))
+    if len(info) < 2 or state is None:
+        return None
+    cur = (int(state) >> 4) & 0xF
+    nxt = (int(state) >> 8) & 0xF
+    if cur not in info or any(info[cur].get(k) is None for k in ("snow", "star", "spre")):
+        return None
+
+    def tray(ext, key):
+        v = _num(info[ext].get(key))
+        if v is None:
+            return None
+        ams_id, tr = int(v) >> 8, int(v) & 0xFF
+        # 0xFF is no tray; units 254/255 are the external holders
+        return None if tr == 0xFF or ams_id >= 254 else tray_no(ams_id, tr)
+
+    return {"now": tray(cur, "snow"), "pre": tray(cur, "spre"),
+            "tar": tray(nxt if nxt in info else cur, "star")}
+
+
 def parse_report(raw: dict, single_nozzle: bool = False) -> dict:
     """raw = full JSON from device/<serial>/report. Returns normalized state.
 
@@ -232,13 +282,26 @@ def parse_report(raw: dict, single_nozzle: bool = False) -> dict:
 
     # --- AMS ---
     ams_units = []
-    for unit in (p.get("ams", {}).get("ams", []) or []):
+    reported = p.get("ams", {}).get("ams", []) or []
+    for i, unit in enumerate(reported):
         dry = unit.get("dry_setting", {}) or {}
+        uid = int(_num(unit.get("id"), i))
+        trays = _trays(unit)
+        for tr in trays:
+            if tr["id"] is None:
+                continue
+            tr["slot"] = tray_no(uid, int(tr["id"])) + 1
+            # an AMS HT has one tray, so the unit's name is the tray's; a lone
+            # AMS needs no letter
+            tr["label"] = (unit_label(uid) if uid >= AMS_HT_FIRST else
+                           (unit_label(uid) if len(reported) > 1 else "")
+                           + str(int(tr["id"]) + 1))
         ams_units.append({
-            "id": _num(unit.get("id")),
+            "id": uid,
+            "label": unit_label(uid),
             "humidity_pct": _num(unit.get("humidity_raw")),
             "temp": _num(unit.get("temp")),
-            "trays": _trays(unit),
+            "trays": trays,
             "drying": {
                 "active": bool(_num(unit.get("dry_time"), 0)),
                 "minutes_left": _num(unit.get("dry_time"), 0),
@@ -252,9 +315,13 @@ def parse_report(raw: dict, single_nozzle: bool = False) -> dict:
         v = _num(ams_root.get(key))
         return None if v in (None, 255) else v
 
-    active_tray = _tray_no("tray_now")
-    tray_target = _tray_no("tray_tar")
-    tray_prev = _tray_no("tray_pre")
+    by_nozzle = None if single_nozzle else _nozzle_trays(dev.get("extruder", {}) or {})
+    if by_nozzle:
+        active_tray, tray_target, tray_prev = (by_nozzle[k] for k in ("now", "tar", "pre"))
+    else:
+        active_tray = _tray_no("tray_now")
+        tray_target = _tray_no("tray_tar")
+        tray_prev = _tray_no("tray_pre")
     # tray_reading_bits is a hex mask of trays whose RFID is being read
     reading = str(ams_root.get("tray_reading_bits") or "0").strip("0") != ""
     changing = tray_target is not None and tray_target != active_tray
@@ -446,3 +513,36 @@ if __name__ == "__main__":
     # and the X2D sample read as an X2D is exactly what it was
     assert parse_report(raw) == s
     print("OK: single-nozzle parse verified")
+
+    # An AMS beside an AMS HT. Units, ids, humidity and temperature as a real
+    # X2D reported them; which tray feeds is synthetic.
+    def two(now=65535, tar=65535, cur=1, nxt=1, tray_now="255"):
+        return {"print": {
+            "ams": {"tray_now": tray_now, "tray_tar": tray_now, "tray_pre": "255", "ams": [
+                {"id": "0", "humidity_raw": "35", "temp": "23.0",
+                 "tray": [{"id": str(i), "tray_type": "PLA"} for i in range(4)]},
+                {"id": "128", "humidity_raw": "56", "temp": "17.6",
+                 "tray": [{"id": "0", "tray_type": "PLA"}]}]},
+            "device": {"extruder": {"state": 2 | cur << 4 | nxt << 8, "info": [
+                {"id": 0, "snow": 65535, "star": 65535, "spre": 65535},
+                {"id": 1, "snow": now, "star": tar, "spre": 65279}]}}}}
+    a = parse_report(two())["ams"]
+    assert [(t["slot"], t["label"]) for u in a["units"] for t in u["trays"]] == [
+        (1, "A1"), (2, "A2"), (3, "A3"), (4, "A4"), (129, "HT-A")], a["units"]
+    assert [(u["label"], u["humidity_pct"], u["temp"]) for u in a["units"]] == [
+        ("A", 35, 23), ("HT-A", 56, 17.6)], a["units"]
+    assert a["active_tray"] is None and not a["changing"], a
+    # the nozzle's word carries the unit, even where tray_now would not
+    a = parse_report(two(128 << 8, 128 << 8, tray_now="0"))["ams"]
+    assert a["active_tray"] == 128 and not a["changing"], a
+    a = parse_report(two(2, 128 << 8))["ams"]
+    assert (a["active_tray"], a["tray_target"], a["changing"]) == (2, 128, True), a
+    # external holder and unloaded are no tray; an idle machine names no next nozzle
+    for none in (255 << 8, 254 << 8, 0xFEFF, 0xFFFF):
+        assert parse_report(two(none, none, nxt=14))["ams"]["active_tray"] is None, none
+    # one nozzle: tray_now, which numbers the AMS HT the same way
+    assert parse_report(two(tray_now="128"), single_nozzle=True)["ams"]["active_tray"] == 128
+    # and one AMS on its own keeps plain numbers, as before
+    assert [t["label"] for t in s["ams"]["units"][0]["trays"]] == ["1", "2", "3", "4"]
+    assert s["ams"]["active_tray"] == 2, s["ams"]["active_tray"]
+    print("OK: AMS HT parse verified")

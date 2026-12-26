@@ -1317,9 +1317,14 @@ def _observe_filaments(state: dict, p=None) -> None:
             # Only a tray that can read a tag is evidence either way; None is
             # skipped by upsert_filament, so the external holder leaves it alone.
             genuine = None if ext else bool(tr.get("is_bambu"))
+            # A merged spool is SHOWN under the name of the one it was folded
+            # into (_enrich_ams). Stored, that name replaced its own, and
+            # undoing the merge left a PLA Matte "Kohlschwarz" called "Schwarz".
+            # None is skipped by upsert_filament, so its own name stays.
+            cname = tr.get("color_name") if _canon_fkey(fkey) == fkey else None
             ident = (tr.get("filament_id"), filament_catalog.norm_code(tr.get("code")),
                      tr.get("brand"),
-                     filament_catalog.norm_color(tr.get("color")), tr.get("color_name"),
+                     filament_catalog.norm_color(tr.get("color")), cname,
                      tr.get("type"), genuine)
             # Remembered per printer: the same spool type in two printers is one
             # fkey, but each printer reports it its own way - the X2D read the
@@ -1588,7 +1593,8 @@ def _filament_stats() -> dict:
                 places.setdefault(k, []).append({
                     "printer": pr.name if len(PRINTERS) > 1 else None,
                     "external": ext,
-                    "slot": None if (ext or tr.get("id") is None) else tr["id"] + 1,
+                    "slot": None if ext else _slot_no(tr),
+                    "label": None if ext else tr.get("label"),
                     "remain_pct": tr.get("remain_pct"),
                     "grams_left": tr.get("grams_left"),
                     "low": bool(tr.get("low")),
@@ -1643,7 +1649,7 @@ def _filament_stats() -> dict:
             # identities folded into this one, so a merge can be undone
             "merged": sorted(k for k, f in known.items() if f.get("alias_of") == fkey),
             # ids 254/255 are the virtual external slots, not a real AMS bay
-            "slot": None if (ext or not tr or tr.get("id") is None) else tr["id"] + 1,
+            "slot": None if (ext or not tr) else _slot_no(tr),
             "external": bool(tr) and ext,
             "loaded": bool(tr),
             # which printer it is loaded in - only worth saying with two
@@ -1754,13 +1760,22 @@ def _filament_stats() -> dict:
     }
 
 
+def _slot_no(tr: dict) -> int | None:
+    """A tray's slot number across the whole machine, 1-based. The tray's own id
+    restarts at 0 in every AMS: keyed by that, the one tray of an AMS HT would
+    overwrite slot 1 of the AMS beside it."""
+    if tr.get("slot") is not None:
+        return int(tr["slot"])
+    return None if tr.get("id") is None else int(tr["id"]) + 1
+
+
 def _ams_bambu_map(state: dict) -> dict:
-    """{slot number (1-based, as shown in the UI): is a genuine Bambu spool}."""
+    """{slot number (1-based, across all units): is a genuine Bambu spool}."""
     out = {}
     for unit in ((state.get("ams") or {}).get("units") or []):
         for t in (unit.get("trays") or []):
-            if t.get("id") is not None:
-                out[str(int(t["id"]) + 1)] = bool(t.get("is_bambu"))
+            if _slot_no(t) is not None:
+                out[str(_slot_no(t))] = bool(t.get("is_bambu"))
     return out
 
 
@@ -1776,9 +1791,9 @@ def _ams_slot_map(state: dict) -> dict:
     out = {}
     for unit in ((state.get("ams") or {}).get("units") or []):
         for t in (unit.get("trays") or []):
-            if t.get("id") is None or not t.get("type"):
+            if _slot_no(t) is None or not t.get("type"):
                 continue
-            out[str(int(t["id"]) + 1)] = {
+            out[str(_slot_no(t))] = {
                 "sku": t.get("filament_id"), "color": filament_catalog.norm_color(t.get("color")),
                 "type": t.get("type"), "code": t.get("code"),
                 "bambu": bool(t.get("is_bambu")),
@@ -1915,6 +1930,13 @@ def _apply_cloud_task(task: dict) -> bool:
             hits = [(int(k), v) for k, v in sorted(slot_map.items(), key=lambda kv: int(kv[0]))
                     if v.get("color") == cloud_color]
             spools = {(v.get("sku"), v.get("type"), v.get("code")) for _, v in hits}
+            if len(spools) > 1:
+                # two different spools of one colour, a matte and a basic black
+                # say: the one the job's profile names is the one it asked for
+                same = [(k, v) for k, v in hits if v.get("sku") == e.get("filamentId")]
+                if same:
+                    hits = same
+                    spools = {(v.get("sku"), v.get("type"), v.get("code")) for _, v in hits}
             if len(spools) == 1:
                 slot, snap = hits[0]
             else:
@@ -2477,9 +2499,11 @@ def _live_material(tid: str, meta: dict, p=None) -> dict | None:
     for f in fils:
         color = filament_catalog.norm_color(f.get("color"))
         # which AMS slot holds it: the slicer numbers filaments by project, not
-        # by tray, so the colour is what ties the two together
-        slot = next((int(k) for k, v in sorted(slot_map.items())
-                     if color and v.get("color") == color), None)
+        # by tray, so the colour is what ties the two together - and between two
+        # spools of that colour, the one of the profile it was sliced for
+        hits = sorted((v.get("sku") != f.get("code"), int(k)) for k, v in slot_map.items()
+                      if color and v.get("color") == color)
+        slot = hits[0][1] if hits else None
         snap = (slot_map.get(str(slot)) or {}) if slot else {}
         entry = {"slotId": (slot - 1) if slot else None,
                  "filamentId": snap.get("sku") or f.get("code"),
@@ -3547,6 +3571,17 @@ def api_filament_delete():
     return jsonify({"ok": ok, "fkey": fkey})
 
 
+def _own_name_back(known: dict, src: str) -> None:
+    """Give a released filament its own colour name again. While merged, older
+    versions stored the other one's name on it; that is recognised by the two
+    being equal although this one's colour code has a name of its own."""
+    row = known.get(src) or {}
+    into = known.get(row.get("alias_of")) or {}
+    own = filament_catalog.color_name(row.get("code"), _color_overrides())
+    if own and own != row.get("color_name") and row.get("color_name") == into.get("color_name"):
+        store.set_filament_identity(src, color_name=own)
+
+
 @app.route("/api/filaments/merge", methods=["POST"])
 def api_filament_merge():
     """Fold one filament identity into another, or undo that with a blank
@@ -3578,6 +3613,8 @@ def api_filament_merge():
                 type=None if sku.upper().startswith("GF") else sku,
                 color=filament_catalog.norm_color(hexc))
         store.set_filament_alias(src, dst or None)
+        if not dst:
+            _own_name_back(known, src)
     except Exception as e:
         print(f"[filament] merge failed: {e}")
         return jsonify({"ok": False, "error": str(e)[:300]}), 500
@@ -4076,7 +4113,8 @@ def _mw_trays(p=None) -> list[dict]:
         for tr in u.get("trays") or []:
             if not tr.get("type"):
                 continue
-            label = (chr(65 + ui) if len(units) > 1 else "") + str((tr.get("id") or 0) + 1)
+            label = tr.get("label") or (
+                (chr(65 + ui) if len(units) > 1 else "") + str((tr.get("id") or 0) + 1))
             out.append({**tr, "label": label})
     for tr in ams.get("external") or []:
         if tr.get("type"):
@@ -4720,7 +4758,7 @@ def api_ams_filament():
     tray = unit_id = None
     for u in units:
         for tr in (u.get("trays") or []):
-            if tr.get("id") is not None and tr["id"] + 1 == slot:
+            if _slot_no(tr) == slot:
                 tray, unit_id = tr, u.get("id", 0)
     if tray is None:
         return jsonify({"ok": False, "error": f"no AMS slot {slot}"}), 400
@@ -4758,7 +4796,7 @@ def api_ams_filament():
 
     cmd = {"print": {
         "sequence_id": "0", "command": "ams_filament_setting",
-        "ams_id": int(unit_id or 0), "tray_id": slot - 1,
+        "ams_id": int(unit_id or 0), "tray_id": int(tray["id"]),
         "tray_info_idx": profile,       # the slicer profile, e.g. GFA00
         "tray_color": color + "FF",     # the printer reports RRGGBBAA
         "tray_type": ftype,

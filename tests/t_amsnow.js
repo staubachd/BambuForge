@@ -33,7 +33,11 @@ const ctx = {
   kgF: g => (Math.abs(g) >= 1000 ? (g / 1000).toFixed(2) + " kg" : Math.round(g) + " g"),
 };
 vm.createContext(ctx);
-for (const fn of ["function spoolCard(", "function amsTrays(", "function activeTray(",
+vm.runInContext(lines.find(l => l.startsWith("const BUSY_STATES")), ctx);
+{ const i = lines.findIndex(l => l.startsWith("const slotName"));
+  vm.runInContext(lines.slice(i, i + 2).join("\n"), ctx); }
+for (const fn of ["function amsClimate(", "function isFeeding(", "function slotSwitch(",
+                  "function spoolCard(", "function amsTrays(", "function activeTray(",
                   "function filLine(", "function filChip(", "function trayTitle(", "function renderAmsNow("])
   vm.runInContext(grab(fn), ctx);
 const chip = ams => vm.runInContext(
@@ -97,6 +101,44 @@ if (activeAt(r.html) !== 5)
   throw new Error("tray 5 is slot 2 of the SECOND unit; the highlight landed on "
                   + `card ${activeAt(r.html)} - the units were not counted across`);
 console.log("two units label apart and the loaded pointer counts across them");
+
+// --- an AMS and an AMS HT, as the server numbers them ------------------------
+// The HT is not "the next four" in the printer's count: its one tray is 128.
+const HT = {units: [
+    {id: 0, label: "A", humidity_pct: 35, temp: 23,
+     trays: [0, 1, 2, 3].map(i => tray(i, {slot: i + 1, label: "A" + (i + 1)}))},
+    {id: 128, label: "HT-A", humidity_pct: 56, temp: 17.6,
+     drying: {active: true, minutes_left: 90, target_temp: 65},
+     trays: [tray(0, {slot: 129, label: "HT-A"})]}],
+  external: [{id: 255, type: "PLA"}], can_assign: true};
+r = paint({...HT, active_tray: 128});
+if (badges(r.html).join(",") !== "A1,A2,A3,A4,HT-A,EXT")
+  throw new Error("the AMS HT is not named as the printer names it: " + badges(r.html));
+if (activeAt(r.html) !== 4)
+  throw new Error("tray 128 is the AMS HT; the highlight landed on card " + activeAt(r.html));
+if (!/data-slot="129"/.test(r.html) || (r.html.match(/data-slot="1"/g) || []).length !== 1)
+  throw new Error("the AMS HT's assign button does not have a slot number of its own");
+if (!/A: humidity 35%/.test(r.meta) || !/HT-A: humidity 56%/.test(r.meta))
+  throw new Error("each unit's humidity must be shown, by name: " + r.meta);
+const clim = vm.runInContext("amsClimate(" + JSON.stringify(HT) + ", true)", ctx);
+if (clim[1] !== "HT-A: humidity 56% · 18°C · drying 90 min @ 65°C")
+  throw new Error("the AMS HT's climate reads: " + clim[1]);
+const sw = vm.runInContext("slotSwitch(" + JSON.stringify(
+  {ams: {...HT, active_tray: 1, tray_target: 128}}) + ")", ctx);
+if (sw !== "switching slot A2 → HT-A") throw new Error("the change reads: " + sw);
+const names = vm.runInContext("[1, 4, 5, 8, 129].map(slotName).join()", ctx);
+if (names !== "1,4,B1,B4,HT-A") throw new Error("stored slots are named " + names);
+console.log("an AMS HT has its own name, highlight, humidity and slot number");
+
+// --- nothing loaded: nothing highlighted, the external holder included -------
+r = paint({...HT, active_tray: null});
+if (activeAt(r.html) !== -1)
+  throw new Error("nothing is loaded, but card " + activeAt(r.html) + " is highlighted");
+ctx.lastState = {ams: {...HT, active_tray: null}, job: {state_label: "Printing"}};
+vm.runInContext("renderAmsNow()", ctx);
+if (activeAt($("amsNow").innerHTML) !== 5)
+  throw new Error("printing from no AMS tray: the one external holder is feeding");
+console.log("idle highlights nothing; printing from the holder highlights the holder");
 
 // --- two external holders, one per nozzle ----------------------------------
 r = paint({units: [{trays: [tray(0)]}],

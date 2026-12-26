@@ -320,6 +320,7 @@
   /* ---------- printer · now ---------- */
   .dash.now.on{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr)}
   .now-ams{grid-column:1/3; display:flex; flex-direction:column}
+  #amsMeta{display:flex; flex-wrap:wrap; gap:2px 22px}
   .now.no-power .now-ams,.now.no-ams .now-power{grid-column:1/-1}
   .now.no-cost .now-job{grid-column:1/3}
   .now-job .big-line{align-items:center; gap:6px 20px}
@@ -369,9 +370,25 @@
   .fanrange{width:100%; accent-color:var(--text-2)}
   #rawBox{margin:0; padding:14px 16px; overflow:auto; color:var(--text-3); font:500 var(--t2)/1.55 var(--mono)}
   #rawBox .rk-on{color:var(--accent-fg)}
-  .live{display:grid; grid-template-columns:minmax(0,1fr) 300px; overflow:hidden}
+  .live{overflow:hidden}
   #liveWrap{position:relative; aspect-ratio:16/9; max-height:calc(100vh - 160px); background:#000}
   #liveFrame{position:absolute; inset:0; width:100%; height:100%; border:0; background:#000}
+  #livePct{margin:12px 0 10px}
+  #liveHead .rows{margin-top:12px}
+  /* Beside the picture: the picture is as wide as the window's height allows,
+     the figures take all that is left of the width and share the full height.
+     176px is everything above and below the picture, so the page fits the window. */
+  @media(min-width:1001px){
+    .live{display:flex}
+    #liveWrap{flex:0 1 calc((100vh - 176px) * 16 / 9); min-width:0; max-height:none}
+    #liveHead{flex:1 0 300px; display:flex; flex-direction:column; min-width:0; padding-bottom:0}
+    #livePct.run{font-size:var(--t7)}       /* the percent only: a state in words can be too long for it */
+    #liveHead .rows{flex:1; grid-template-columns:minmax(0,1fr); grid-auto-rows:1fr; margin:16px -16px 0}
+    #liveHead .row{display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:3px; padding:6px 16px;
+      border-top:1px solid var(--border)}
+    #liveHead .v{text-align:left; font:700 26px/1.15 var(--cond)}
+    #liveHead #liveFil{font:600 var(--t4)/1.35 var(--sans)}
+  }
 
   /* ---------- floating things ---------- */
   .hpanel{position:absolute; z-index:30; right:20px; top:60px; display:none; width:460px; max-width:calc(100vw - 24px);
@@ -647,8 +664,6 @@
     .draft-head{display:none}
   }
   @media(max-width:1000px){
-
-    .live{grid-template-columns:minmax(0,1fr)}
     .mw-prof{grid-template-columns:96px minmax(0,1fr)}
     .mw-fils{grid-column:1/-1}
   }
@@ -1042,9 +1057,9 @@
       <!-- how far along the print is, without leaving the camera -->
       <div class="in" id="liveHead">
         <h3 id="liveName">—</h3>
-        <div class="fig" id="livePct" style="margin:12px 0 10px">—</div>
+        <div class="fig" id="livePct">—</div>
         <div class="bar"><span class="fill" id="liveBar"></span></div>
-        <div class="rows" style="margin-top:12px">
+        <div class="rows">
           <div class="row"><span class="k wide" data-i18n="Remaining">Remaining</span><span class="v" id="liveEta">—</span></div>
           <div class="row"><span class="k wide" data-i18n="Ends">Ends</span><span class="v" id="liveEnd">—</span></div>
           <div class="row"><span class="k wide" data-i18n="Layer">Layer</span><span class="v" id="liveLayers">—</span></div>
@@ -2569,7 +2584,7 @@ function amsSignature(s){
   const ams = s.ams || {}, parts = [];
   for(const u of (ams.units||[]))
     for(const tr of (u.trays||[]))
-      parts.push(`${tr.id}:${tr.type||""}:${tr.color||""}:${tr.remain_pct}`);
+      parts.push(`${tr.slot ?? tr.id}:${tr.type||""}:${tr.color||""}:${tr.remain_pct}`);
   for(const tr of (ams.external||[]))
     parts.push(`E:${tr.type||""}:${tr.color||""}`);
   return parts.join("|");
@@ -2615,7 +2630,7 @@ function spoolCard(tr, isActive, canAssign){
     <span class="spool-left">${left}</span>
     <span class="spool-tags">${tr.low ? `<span class="tag bad">${t("Low")}</span>` : ''}${reorder}${
       tr._ext || tr.id==null || !canAssign ? "" : `<button class="wbtn sm assign-btn" type="button"
-        data-slot="${tr.id+1}" title="${t("tell the printer what is in this slot")}"
+        data-slot="${tr.slot ?? tr.id+1}" title="${t("tell the printer what is in this slot")}"
         >${t("assign")}</button>`}</span>
   </div>`;
 }
@@ -2625,21 +2640,51 @@ function spoolCard(tr, isActive, canAssign){
 //
 // This is the ONE place that knows how trays are numbered, because there are two
 // numberings and they disagree: a tray's own id restarts at 0 in every AMS unit,
-// while the printer's "loaded" pointer counts straight across them. Anything
-// that has to say *which* spool - a badge, a highlight, the live header - reads
-// `_label` and `_global` from here rather than working it out again.
+// while the printer's "loaded" pointer counts straight across them - and an AMS
+// HT is not next in that count, its one tray is number 128. The server works out
+// both (`slot`, `label`). Anything that has to say *which* spool - a badge, a
+// highlight, the live header - reads `_label` and `_global` from here rather
+// than working it out again.
 function amsTrays(s){
   const ams = (s || {}).ams || {};
   const units = ams.units || [];
   const multi = units.length > 1;
   const rows = [];
   units.forEach((u, i)=> (u.trays || []).forEach(tr=> rows.push({...tr,
-    _global: i * 4 + (tr.id ?? 0),
-    _label: (multi ? String.fromCharCode(65 + i) : "") + ((tr.id ?? 0) + 1)})));
+    _global: tr.slot != null ? tr.slot - 1 : i * 4 + (tr.id ?? 0),
+    _label: tr.label || (multi ? String.fromCharCode(65 + i) : "") + ((tr.id ?? 0) + 1)})));
   const ext = ams.external || [];
   ext.forEach((x, i)=> rows.push({...x, _ext: true, _global: null,
     _label: ext.length > 1 ? "EXT" + (i + 1) : "EXT"}));
   return rows;
+}
+
+// A stored slot number as a name: 1-4 as they are (a print does not say whether
+// there was a second AMS), then B1 and on, and HT-A for an AMS HT.
+const slotName = n => n > 128 ? "HT-" + String.fromCharCode(65 + n - 129)
+  : n > 4 ? String.fromCharCode(65 + Math.floor((n - 1) / 4)) + ((n - 1) % 4 + 1) : n;
+
+// "A2 -> HT-A" while the printer swaps one spool for another
+function slotSwitch(s){
+  const rows = amsTrays(s), name = n => n == null ? "—"
+    : (rows.find(tr => tr._global === n) || {_label: slotName(n + 1)})._label;
+  return `${t("switching slot")} ${name(s.ams.active_tray)} → ${name(s.ams.tray_target)}`;
+}
+
+// The air in each AMS unit, by the unit's name: an AMS HT is a box of its own,
+// and one figure for both would hide the damp one.
+function amsClimate(ams, full){
+  const units = (ams || {}).units || [];
+  return units.map((u, i)=>{
+    const dry = u.drying || {};
+    const facts = [
+      u.humidity_pct != null ? `${t("humidity")} ${u.humidity_pct}%` : null,
+      full && u.temp != null ? Math.round(u.temp) + "°C" : null,
+      dry.active ? `${t("drying")} ${dry.minutes_left} ${t("min")}${
+        full && dry.target_temp > 0 ? ` @ ${dry.target_temp}°C` : ""}` : null].filter(Boolean);
+    return !facts.length ? null
+      : (units.length > 1 ? (u.label || String.fromCharCode(65 + i)) + ": " : "") + facts.join(" · ");
+  }).filter(Boolean);
 }
 
 // One spool as a single line of header: its colour, then everything that names
@@ -2680,6 +2725,16 @@ function activeTray(s){
   return amsTrays(s).find(tr => !tr._ext && tr._global === at) || null;
 }
 
+// Which card carries the highlight. Nothing loaded is nothing highlighted: an
+// external holder has no number, and "no number" is not a match for "no tray".
+// While it prints from no AMS tray and there is one holder, that is the one.
+function isFeeding(tr, s){
+  const at = ((s || {}).ams || {}).active_tray;
+  if(at != null) return !tr._ext && tr._global === at;
+  return !!tr._ext && !!tr.type && BUSY_STATES.includes(((s || {}).job || {}).state_label)
+    && ((s.ams || {}).external || []).length === 1;
+}
+
 // "What is loaded right now", for the Filament page.
 function renderAmsNow(){
   const card = $("amsNowCard");
@@ -2690,15 +2745,15 @@ function renderAmsNow(){
   if(!rows.length){ card.style.display = "none"; return; }
   card.style.display = "";
   put($("amsNow"), rows.map(tr=>
-    spoolCard(tr, ams.active_tray === tr._global, ams.can_assign)).join(""));
+    spoolCard(tr, isFeeding(tr, lastState), ams.can_assign)).join(""));
   // an empty slot is a slot, not a spool - count what is actually in there
   const full = rows.filter(r=> r.type);
   const grams = full.reduce((a, r)=> a + (r.grams_left || 0), 0);
-  const damp = (ams.units || []).filter(u=> u.humidity_pct != null);
+  const damp = amsClimate(ams);
   $("amsNowMeta").textContent =
     `${full.length} ${t("of")} ${rows.length} ${t("slots loaded")}`
     + (grams ? ` · ${kgF(grams)} ${t("left")}` : "")
-    + (damp.length ? `  ·  ${t("humidity")} ${damp.map(u=> u.humidity_pct + "%").join(" / ")}` : "");
+    + damp.map(d=> "  ·  " + d).join("");
 }
 
 /* ---------- the running print's layers ----------
@@ -2774,7 +2829,7 @@ function renderCostNow(s, j){
 function costSpoolRows(spools, cur){
   return (spools || []).map(x =>
     `<div class="row"><span class="k wide"><span class="swatch" style="--fc:#${esc(x.color || "888888")}"></span> ${
-      x.slot ? `${t("Slot")} ${esc(x.slot)}, ` : ""}${esc(x.type || "")}${
+      x.slot ? `${t("Slot")} ${esc(slotName(x.slot))}, ` : ""}${esc(x.type || "")}${
       x.grams != null ? ` · ${Math.round(x.grams)} g` : ""}</span><span class="v">${money(x.cost, cur)}</span></div>`).join("");
 }
 // Without a figure the panel goes, and the job takes its place in the grid.
@@ -2831,6 +2886,7 @@ function render(s){
   const pct = j.percent!=null ? j.percent : 0;
   $("pct").textContent = $("livePct").textContent = idleState ? "—" : pct;
   $("livePct").textContent = idleState ? t(j.state_label === "Idle" ? "Ready" : (j.state_label || "Idle")) : pct + " %";
+  $("livePct").classList.toggle("run", !idleState);
   const tok = STATE_TOKEN[j.state_label] || "--text-3";
   for(const id of ["heroBar", "liveBar"]){
     $(id).style.width = (idleState ? 0 : Math.max(0, Math.min(100, pct))) + "%";
@@ -3069,22 +3125,16 @@ function render(s){
 
   // AMS spools
   const units=(s.ams&&s.ams.units)||[];
-  const hasAms = !!(units.length && units[0].trays && units[0].trays.length);
+  const hasAms = units.some(u=> u.trays && u.trays.length);
   $("v-printer-now").classList.toggle("no-ams", !hasAms);
   if(hasAms){
     $("amsCard").style.display="";
-    const u=units[0], active=s.ams.active_tray;
-    const dry=u.drying||{};
-    $("amsMeta").textContent =
-      (u.humidity_pct!=null?(t("humidity")+" "+u.humidity_pct+"%"):"") +
-      (u.temp!=null?("  ·  "+u.temp+"°C"):"") +
-      (dry.active?("  ·  "+t("drying")+" "+dry.minutes_left+" "+t("min")+" @ "+(dry.target_temp??"?")+"°C"):"") +
-      (s.ams.changing
-        ? `  ·  ${t("switching slot")} ${(s.ams.active_tray ?? 0)+1} → ${(s.ams.tray_target ?? 0)+1}`
-        : (s.ams.reading ? "  ·  "+t("reading RFID") : ""));
+    const doing = s.ams.changing ? slotSwitch(s) : s.ams.reading ? t("reading RFID") : null;
+    put($("amsMeta"), [...amsClimate(s.ams, true), doing].filter(Boolean)
+      .map(x=> `<span>${esc(x)}</span>`).join(""));
     // numbered in amsTrays() and nowhere else: the pointer counts across units
     put($("spools"), amsTrays(s).map(tr=>
-      spoolCard(tr, active === tr._global, s.ams.can_assign)).join(""));
+      spoolCard(tr, isFeeding(tr, s), s.ams.can_assign)).join(""));
   } else $("amsCard").style.display="none";
   renderAmsNow();     // the Filament page's copy, live off the same frame
 
@@ -3723,7 +3773,7 @@ function fmtMoney(x, cur){
 function filTitle(r){
   const d = r.filament_detail;
   if(!Array.isArray(d) || !d.length) return t("click to override grams");
-  return d.map(x=>`Slot ${x.slot} · ${x.brand||"?"} ${x.type||""}`
+  return d.map(x=>`Slot ${slotName(x.slot)} · ${x.brand||"?"} ${x.type||""}`
                  + (x.color_name ? ` · ${x.color_name}` : "")
                  + (x.color ? ` (#${String(x.color).toUpperCase()})` : "")
                  + ` · ${x.grams} g `
@@ -4128,7 +4178,7 @@ function slotLine(x){
   return `<div class="slot">
     <span class="swatch" style="--sw:${hex || "transparent"}"
       title="${hex ? esc(hex) : t("no colour recorded")}"></span>
-    <span class="sn">${t("Slot")} ${x.slot} · ${esc(who) || "?"}${
+    <span class="sn">${t("Slot")} ${esc(slotName(x.slot))} · ${esc(who) || "?"}${
       x.color_name ? ` · <span class="cn">${esc(x.color_name)}</span>` : ""}${
       hex ? ` <button class="hexchip" type="button" data-hex="${hex}"
         title="${t("copy this colour code")}">${hex}</button>` : ""}</span>
@@ -4672,7 +4722,7 @@ document.addEventListener("keydown", e=>{
 });
 async function openAssign(slot){
   asgSlot = slot;
-  $("asgSlot").textContent = t("Slot") + " " + slot;
+  $("asgSlot").textContent = t("Slot") + " " + slotName(slot);
   $("asgList").innerHTML = `<div class="dim">${t("Loading…")}</div>`;
   $("asgModal").hidden = false;
   let d;
@@ -4706,7 +4756,7 @@ $("asgList").addEventListener("click", async e=>{
       body: JSON.stringify({slot, fkey: b.dataset.fkey, printer: PRINTER})})).json();
   }catch(_){}
   if(!d || !d.ok) toast(t("Could not set the slot.") + (d && d.error ? " ("+d.error+")" : ""), true);
-  else toast(`${t("Slot")} ${slot} → ${d.type} #${d.color}`);
+  else toast(`${t("Slot")} ${slotName(slot)} → ${d.type} #${d.color}`);
 });
 for(const id of ["spools", "amsNow"])
   $(id).addEventListener("click", e=>{
@@ -4868,7 +4918,7 @@ function filStatus(f){
         remain_pct:f.remain_pct, grams_left:f.grams_left, low:f.low}];
   return places.map(p=>{
     const where = (p.printer ? p.printer + " · " : "")
-      + (p.external ? t("external") : t("Slot")+" "+p.slot);
+      + (p.external ? t("external") : t("Slot")+" "+(p.label || slotName(p.slot)));
     // -1 means the spool has no tag, so remaining is unknown, not empty; the
     // external holder cannot weigh at all and reports 0, which is unknown too
     // just the percentage beside the tag - the grams go in the tooltip, or the
@@ -7371,14 +7421,9 @@ function ovBody(p, s){
         <b>${esc(tr.type ? filLine(tr) : t("Empty"))}</b><small>${esc(tr._label)}${known && tr.type ? " · " + tr.remain_pct + "%" : ""}</small></div>`;
   };
   if(trays.length) o.spools = `<div class="ov-spools">${trays.map(spool).join("")}</div>`;
-  const units = ams.units || [], ameta = [];
-  units.forEach((u, i)=>{
-    const tag = units.length > 1 ? String.fromCharCode(65 + i) + ": " : "";
-    if(u.humidity_pct != null) ameta.push(tag + t("humidity") + " " + u.humidity_pct + "%");
-    if(u.drying && u.drying.active) ameta.push(tag + t("drying") + " " + u.drying.minutes_left + " " + t("min"));
-  });
-  if(ams.changing) ameta.push(`${t("switching slot")} ${(ams.active_tray ?? 0) + 1} → ${(ams.tray_target ?? 0) + 1}`);
-  o.ams = esc(ameta.join(" · "));
+  const ameta = amsClimate(ams);
+  if(ams.changing) ameta.push(slotSwitch(s));
+  o.ams = esc(ameta.join("  ·  "));
 
   // power, and while it prints what the job has used and cost so far, and will
   const pw = s.power || {}, c = busy ? j.live_cost : null, cur = (c && c.currency) || ovCur;

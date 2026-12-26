@@ -69,7 +69,7 @@ if not trays:
 for tr, ext in trays:
     if not tr.get("type"):
         continue
-    slot = "external" if ext else f"slot {(tr.get('id') or 0) + 1}"
+    slot = "external" if ext else f"slot {tr.get('label') or (tr.get('id') or 0) + 1}"
     fkey = fc.key(tr.get("filament_id"), tr.get("color"), tr.get("type"))
     hit = rows.get(fkey)
     name = " ".join(x for x in (tr.get("brand"), tr.get("type")) if x)

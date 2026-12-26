@@ -294,6 +294,15 @@ A few behaviours are non-obvious because the printer's raw data is messy:
   A third-party tray sends `-1` and an external spool `0`, and neither means
   empty, so neither is offered.
 
+- **Slot numbers across several AMS units.** A tray's own id restarts at 0 in every
+  unit, so everything stored or compared uses the printer's machine-wide count plus
+  one (`slot`): 1–4 for the first AMS, 5–8 for the second, **129** for the first AMS
+  HT, which reports itself as unit 128 with a single tray. `label` is the name for
+  it (`A1`, `HT-A`). Which tray is feeding comes from the nozzles on a two-nozzle
+  machine (`snow`, AMS id << 8 | tray, for the nozzle named in `extruder.state`)
+  and from `tray_now` on the others. The AMS HT's report is real; a print *from*
+  the AMS HT had not been seen when this was written.
+
 - **Packed temperatures.** Once a target is set, the X2D packs current + target into
   one integer as `(target << 16) | current`. `bambu_state._temp_pair()` detects the
   high bits and unpacks it (a raw value like `14418140` is 220 °C now / 220 °C

@@ -43,7 +43,8 @@ unattended on a **Synology NAS**, and runs just as happily on a laptop.
 **Live view of the machine.** Job state, progress, layers, time remaining and the
 wall-clock finish time (with the weekday for overnight jobs). Both nozzles, bed,
 chamber, all four fans on a 0–100 % scale, Wi-Fi, speed. Per-slot AMS filament
-with type, brand, colour, remaining and humidity. HMS health warnings in the
+with type, brand, colour and remaining, and the humidity and temperature of each
+AMS unit - an AMS HT included, named HT-A like on the printer. HMS health warnings in the
 top bar, each one acknowledgeable. Pushed to the browser over SSE — the page never
 polls.
 
