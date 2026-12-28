@@ -510,6 +510,13 @@
   .dupes .at,.dupe .at{flex:1; min-width:220px}
   .dupe{display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex-basis:100%}
   .asg-list > .dim{padding:12px 16px}
+  .add-form{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 14px; padding:14px 16px}
+  .add-form label{display:grid; gap:5px; align-content:start; color:var(--text-2); font-size:var(--t2)}
+  .add-form .filt-in{width:100%}
+  .add-form .pick{display:grid; grid-template-columns:46px minmax(0,1fr); gap:8px}
+  .add-form input[type=color]{width:46px; height:34px; padding:3px; border:1px solid var(--border-strong); border-radius:4px;
+    background:var(--bg); cursor:pointer}
+  .add-form .line{grid-column:1/-1; gap:8px}
 
   #buyImport{display:none}
   #buyImport.on{display:block}
@@ -764,7 +771,7 @@
     .mnt-row{grid-template-columns:18px minmax(0,1fr) auto}
     .mnt-row .bar{grid-column:2/-1; grid-row:3}
     .mnt-due{grid-column:2; grid-row:2; text-align:left}
-    .note-row{grid-template-columns:minmax(0,1fr)}
+    .note-row,.add-form{grid-template-columns:minmax(0,1fr)}
     .mw-navs{flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none}
     .mw-grid{grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:12px 14px}
     .mw-top{grid-template-columns:minmax(0,1fr)}
@@ -1218,6 +1225,7 @@
                colour dialog has R/G/B boxes and no hex field, so which one is
                useful depends entirely on where you are typing it. -->
           <span class="seg" id="filColSeg" data-i18n-title="colour format" title="colour format"><button type="button" data-c="hex">HEX</button><button type="button" data-c="rgb">RGB</button></span>
+          <button class="wbtn main" id="filAddBtn" type="button" data-i18n="+ Add filament">+ Add filament</button>
         </span>
       </div>
       <div class="fil-scroll">
@@ -1399,6 +1407,36 @@
     </div>
     <div class="asg-list" id="mrgList"></div>
     <div class="card-foot" data-i18n="Both rows become one: grams, cost and purchases are added together. Nothing in the print history is rewritten, so this can be undone.">Both rows become one: grams, cost and purchases are added together. Nothing in the print history is rewritten, so this can be undone.</div>
+  </div>
+</div>
+
+<!-- a filament typed in by hand: nothing here needs the AMS or an order -->
+<div class="modal" id="addModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <div class="card-head"><h3 id="addTitle" data-i18n="Add a filament by hand">Add a filament by hand</h3>
+      <span class="tail"><button class="wbtn sm" id="addClose" type="button" data-i18n="Cancel">Cancel</button></span>
+    </div>
+    <form class="add-form" id="addForm" autocomplete="off">
+      <label><span><span data-i18n="Material">Material</span> *</span>
+        <input class="filt-in" name="type" maxlength="24" list="dlAddType" required placeholder="PLA"></label>
+      <label><span data-i18n="Vendor">Vendor</span>
+        <input class="filt-in" name="vendor" maxlength="64" list="dlAddVendor" data-i18n-ph="e.g. Sunlu"></label>
+      <label><span data-i18n="Product">Product</span>
+        <input class="filt-in" name="product" maxlength="64" list="dlAddProduct" data-i18n-ph="e.g. PLA Matte"></label>
+      <label><span data-i18n="Colour name">Colour name</span>
+        <input class="filt-in" name="color_name" maxlength="64" list="dlAddColour" data-i18n-ph="e.g. Grey"></label>
+      <label><span data-i18n="Colour">Colour</span>
+        <span class="pick"><input type="color" id="addPick" value="#888888" data-i18n-title="pick a colour" title="pick a colour">
+          <input class="filt-in" name="color" id="addHex" maxlength="7" pattern="#?[0-9A-Fa-f]{6}" placeholder="#RRGGBB"></span></label>
+      <label><span data-i18n="In stock (g)">In stock (g)</span>
+        <input class="filt-in" name="grams" inputmode="decimal" data-i18n-ph="e.g. 1000"></label>
+      <label><span id="addPriceLbl"></span>
+        <input class="filt-in" name="price_per_kg" inputmode="decimal" data-i18n-ph="e.g. 18.99"></label>
+      <div class="line"><button class="wbtn main" id="addSave" type="submit" data-i18n="Save">Save</button></div>
+      <datalist id="dlAddType"></datalist><datalist id="dlAddVendor"></datalist>
+      <datalist id="dlAddProduct"></datalist><datalist id="dlAddColour"></datalist>
+    </form>
+    <div class="card-foot" data-i18n="Only the material and a colour are required. If the printer later shows this spool as a row of its own, merge that row into this one: usage then counts against this stock.">Only the material and a colour are required. If the printer later shows this spool as a row of its own, merge that row into this one: usage then counts against this stock.</div>
   </div>
 </div>
 
@@ -1709,6 +1747,21 @@ const DE = {
   "at the price actually paid":"zum tatsächlich bezahlten Filamentpreis",
   "more used than bought — older orders are missing from the log":
     "mehr verbraucht als gekauft – ältere Bestellungen fehlen im Protokoll",
+  // a filament added by hand
+  "+ Add filament":"+ Filament hinzufügen",
+  "Add a filament by hand":"Filament manuell hinzufügen",
+  "Colour name":"Farbname", "pick a colour":"Farbe auswählen",
+  "In stock (g)":"Vorhanden (g)", "e.g. 1000":"z. B. 1000",
+  "Price per kg":"Preis pro kg",
+  "Only the material and a colour are required. If the printer later shows this spool as a row of its own, merge that row into this one: usage then counts against this stock.":
+    "Pflicht sind nur das Material und eine Farbe (Name oder Farbwert). Zeigt der Drucker die Spule später als eigene Zeile an, führe diese Zeile mit dem Eintrag hier zusammen – dann zählt der Verbrauch gegen diesen Bestand.",
+  "Filament added":"Filament hinzugefügt",
+  "Could not add the filament.":"Das Filament konnte nicht hinzugefügt werden.",
+  "added by hand, not printed with yet":"manuell hinzugefügt, noch nicht verdruckt",
+  "missing material":"Material fehlt", "missing colour":"Farbname oder Farbwert fehlt",
+  "colour must be six hex digits":"der Farbwert braucht sechs Hex-Stellen",
+  "not an amount in grams":"keine gültige Grammzahl", "not a price":"kein gültiger Preis",
+  "already in the inventory":"steht schon im Bestand – dort lässt sich „Übrig“ anpassen",
   // purchases
   "Purchases":"Käufe", "Add an order":"Bestellung hinzufügen",
   "Read pasted text":"Text einlesen",
@@ -5220,6 +5273,60 @@ $("filDupes").addEventListener("click", async e=>{
            + (d.recosted ? ` · ${d.recosted} ${t("prints re-costed")}` : ""));
   loadFilaments();
 });
+/* A filament typed in by hand: no AMS, no print, no order behind it. The names
+   already on record are offered, so the same maker is not spelt two ways. */
+function closeAdd(){ $("addModal").hidden = true; }
+function openAdd(){
+  const rows = (filPayload && filPayload.filaments) || [];
+  const fill = (id, vals)=> $(id).innerHTML =
+    [...new Set(vals.filter(Boolean))].sort().map(v=>`<option value="${esc(v)}">`).join("");
+  fill("dlAddType", ["PLA", "PETG", "ABS", "ASA", "TPU", "PC", "PA", "PVA", ...rows.map(f=> f.type)]);
+  fill("dlAddVendor", rows.map(f=> f.vendor));
+  fill("dlAddProduct", rows.map(f=> f.product));
+  fill("dlAddColour", rows.map(f=> f.color_name));
+  $("addPriceLbl").textContent = `${t("Price per kg")} (${(filPayload && filPayload.currency) || "€"})`;
+  $("addForm").reset();
+  $("addModal").hidden = false;
+  $("addForm").elements.type.focus();
+}
+$("filAddBtn").addEventListener("click", openAdd);
+$("addClose").addEventListener("click", closeAdd);
+// no closing on a click beside the card, unlike the pickers: this one holds
+// what somebody has typed
+document.addEventListener("keydown", e=>{
+  if(e.key === "Escape" && !$("addModal").hidden) closeAdd();
+});
+$("addPick").addEventListener("input", e=>{ $("addHex").value = e.target.value.toUpperCase(); });
+$("addHex").addEventListener("input", e=>{
+  const m = e.target.value.trim().match(/^#?([0-9a-f]{6})$/i);
+  if(m) $("addPick").value = "#" + m[1].toLowerCase();
+});
+$("addForm").addEventListener("submit", async e=>{
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  $("addSave").disabled = true;          // a double click is not two spools
+  let d = null, status = 0;
+  try{
+    const r = await fetch("/api/filaments/add", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    status = r.status;
+    d = await r.json();
+  }catch(_){}
+  $("addSave").disabled = false;
+  if(!d || !d.ok){
+    toast(t("Could not add the filament.") + " (" + (d && d.error ? t(d.error)
+      : status ? "HTTP " + status : t("no answer from the server")) + ")", true);
+    return;                              // the dialog stays, with what was typed
+  }
+  closeAdd();
+  toast(t("Filament added"));
+  // a filter left on would hide the row that was just added
+  filScope = "all"; filSearch = ""; $("filSearch").value = "";
+  localStorage.setItem("bambu-filscope", filScope);
+  await loadFilaments();
+  const cell = $("filTable").querySelector(`td.fname[data-fkey="${CSS.escape(d.fkey)}"]`);
+  if(cell) cell.scrollIntoView({behavior:"smooth", block:"center"});
+});
 async function loadFilaments(){
   let d;
   try{ d = await (await fetch("/api/filaments")).json(); }catch(_){ return; }
@@ -5304,7 +5411,7 @@ function renderFilTable(){
         <td class="num c-n">${f.prints||0}</td>
         <td class="c-last">${last}</td>
         <td class="c-stat">${f.unused
-          ? `<span class="tag" title="${t("bought, not printed with yet")}">${t("unused")}</span>`
+          ? `<span class="tag" title="${t(f.manual ? "added by hand, not printed with yet" : "bought, not printed with yet")}">${t("unused")}</span>`
           : filStatus(f)}</td>
         <td class="del"><span class="row-acts">${(f.merged||[]).length ? `<span class="dim" title="${
               t("identities folded into this one")}: ${esc((f.merged||[]).join(", "))}">+${f.merged.length}</span>` : ""}${

@@ -209,6 +209,8 @@ What is loaded right now — each AMS slot and the external spool with colour,
 name, grams and metres left, a low-stock flag and a reorder link — followed by
 every filament ever used: how much was printed with it, bought, is left, what
 it costs per kg and when it was last used. Searchable and filterable.
+**+ Add filament** puts a spool on the list by hand — material, vendor, product,
+colour, grams and price — without the AMS, a print or an order.
 
 ![Filament inventory](docs/screenshots/filament-inventory.png)
 
@@ -618,6 +620,7 @@ Everything the dashboard does is a plain HTTP endpoint.
 | `POST /api/prints/slicer` | Read a print's sliced file from the printer now. |
 | `POST /api/prints/finish` | Close a print that never got an end time. |
 | `POST /api/prints/delete` | Delete one print (refuses a running job). |
+| `POST /api/filaments/add` | Add a filament by hand (`type`, plus `color_name` or `color`; optional `vendor`, `product`, `grams`, `price_per_kg`). |
 | `POST /api/filaments/left` | Correct a spool's remaining grams. |
 | `POST /api/control` | Pause / resume / stop / light / speed. |
 | `POST /api/cloud/refresh` | Trigger a cloud enrichment pass. |

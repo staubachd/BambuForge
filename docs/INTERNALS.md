@@ -410,6 +410,14 @@ A few behaviours are non-obvious because the printer's raw data is messy:
   automatically the first time that spool is printed with or seen in the AMS,
   because only *unmatched* purchases generate these rows.
 
+- **A filament added by hand has a made-up key.** `MAN-<random>|<hex>`, not
+  material plus colour: two makers' black PLA would share that, and nobody knows
+  in advance which profile the printer will report for the spool. It carries its
+  stock as a "Left" anchor, not as a purchase, so the money spent stays what the
+  orders say. Once the printer shows the spool under its own identity, that row
+  is merged *into* the manual one; if colour and material agree exactly and the
+  printer's row has no name, the duplicate notice offers this by itself.
+
 - **"Left" can go negative.** Bought minus used, shown as-is rather than clamped:
   a negative simply means orders from before the log existed are missing, and
   hiding that would make the number look trustworthy when it isn't.

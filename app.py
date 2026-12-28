@@ -24,6 +24,7 @@ import math
 import os
 import queue
 import re
+import secrets
 import atexit
 import signal
 import subprocess
@@ -1441,6 +1442,12 @@ def _left_grams(a: dict, b: dict | None, meta: dict):
     return round(b["grams"] - a["grams"], 1) if b else None
 
 
+# Prefix of the identity of a filament entered by hand (api_filament_add). No
+# SKU and no material looks like this, so nothing observed can land on such a
+# key by itself.
+MANUAL_KEY = "MAN-"
+
+
 def _filament_stats() -> dict:
     """Consumption per filament across the whole print history.
 
@@ -1646,6 +1653,10 @@ def _filament_stats() -> dict:
             "color": a.get("color") or meta.get("color"),
             "is_bambu": is_bambu,
             "first_seen": meta.get("first_seen"),
+            # entered by hand and still on the shelf: stock, like a purchase
+            # nothing was printed with
+            "manual": fkey.startswith(MANUAL_KEY),
+            "unused": fkey.startswith(MANUAL_KEY) and not a["prints"] and not tr,
             # identities folded into this one, so a merge can be undone
             "merged": sorted(k for k, f in known.items() if f.get("alias_of") == fkey),
             # ids 254/255 are the virtual external slots, not a real AMS bay
@@ -3274,6 +3285,76 @@ def api_note_image_delete():
     if iid is None:
         return jsonify({"ok": False, "error": "missing id"}), 400
     return jsonify({"ok": store.delete_note_image(iid), "id": iid})
+
+
+@app.route("/api/filaments/add", methods=["POST"])
+def api_filament_add():
+    """Put a filament on the inventory by hand: no AMS, no print, no invoice.
+
+    Every other row is derived from something the app observed. This one is only
+    what a person says is on the shelf, so it is one identity row and nothing
+    else - in particular no purchase, which would turn up in the money spent.
+    The amount is the same anchor "Left" uses: "this much, as of now", which
+    prints and later orders then move.
+
+    The key is made up rather than built from material and colour. Two makers'
+    black PLA are two filaments, and nobody typing one in knows which slicer
+    profile the printer will report for it; once it is loaded and shows up under
+    that profile, merging the two rows joins them.
+    """
+    data = request.get_json(force=True, silent=True) or {}
+
+    def text(k, n=64):
+        return str(data.get(k) or "").strip()[:n].strip() or None
+
+    ftype = (text("type", 24) or "").upper()
+    vendor, product, cname = text("vendor"), text("product"), text("color_name")
+    raw = text("color")
+    if raw and not re.fullmatch(r"#?[0-9A-Fa-f]{6}", raw):
+        return jsonify({"ok": False, "error": "colour must be six hex digits"}), 400
+    color = filament_catalog.norm_color(raw)
+    if not ftype:
+        return jsonify({"ok": False, "error": "missing material"}), 400
+    if not cname and not color:
+        return jsonify({"ok": False, "error": "missing colour"}), 400
+
+    nums = {}
+    for k, err in (("grams", "not an amount in grams"), ("price_per_kg", "not a price")):
+        v = data.get(k)
+        if v is None or str(v).strip() == "":
+            nums[k] = None
+            continue
+        nums[k] = _num_or_none(v, float)
+        # written so that NaN fails it too
+        if nums[k] is None or not 0 <= nums[k] <= 100000:
+            return jsonify({"ok": False, "error": err}), 400
+
+    # an unnamed row reads as a stray and would be offered for merging
+    product = product or (None if cname else ftype)
+    bambu = None if not vendor else int(vendor.lower().split()[0] in ("bambu", "bambulab"))
+
+    def same(f):
+        return tuple((x or "").strip().lower() for x in (
+            f.get("vendor") or ("Bambu Lab" if f.get("is_bambu") else None),
+            f.get("type"), f.get("product"), f.get("color_name") or f.get("color")))
+
+    row = {"vendor": vendor, "type": ftype, "product": product,
+           "color_name": cname, "color": color, "is_bambu": bambu}
+    try:
+        if any(same(f) == same(row) for f in store.all_filaments() if not f.get("alias_of")):
+            return jsonify({"ok": False, "error": "already in the inventory"}), 409
+        fkey = f"{MANUAL_KEY}{secrets.token_hex(4).upper()}|{color or '?'}"
+        store.upsert_filament(
+            fkey, **row,
+            price_per_kg=None if nums["price_per_kg"] is None else round(nums["price_per_kg"], 4),
+            left_anchor_g=None if nums["grams"] is None else round(nums["grams"], 1),
+            left_anchor_at=None if nums["grams"] is None else time.time())
+    except Exception as e:
+        print(f"[filament] add failed: {e}")
+        return jsonify({"ok": False, "error": str(e)[:300]}), 500
+    _rebuild_filament_meta()
+    print(f"[filament] added by hand: {fkey} {ftype} {vendor or ''} {product or ''} {cname or ''}")
+    return jsonify({"ok": True, "fkey": fkey})
 
 
 @app.route("/api/filaments/identity", methods=["POST"])
