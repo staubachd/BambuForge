@@ -160,6 +160,8 @@ console.log("every tag in the markup closes before the next one opens");
 const wiring = [
   // the camera has a page of its own, offered only when one is configured
   ["live view", /id="v-live-camera"/.test(body)],
+  ["live view shows the temperatures", ["liveNoz0", "liveNoz1", "liveBed", "liveChamber"].every(i => body.includes(`id="${i}"`))
+    && /renderLiveTemps\(tp\)/.test(html)],
   ["live tab hidden until configured", /TAB_OF\[s\] === home && CAM && CAM\.enabled/.test(html)],
   ["camera streams only while shown", /setLive\(sec === "live"\)/.test(html)],
   ["live is unreachable without a camera", /sec === "live" && !\(CAM && CAM\.enabled\)/.test(html)],

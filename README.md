@@ -104,8 +104,9 @@ that otherwise live on a sticky note.
 **Machine controls** — pause, resume, stop, light, speed, AMS slot assignment —
 behind a confirm, with the commands the firmware rejects switched off by default.
 
-**Live camera view** (optional), relayed locally through go2rtc. No cloud, no
-Docker.
+**Live camera view** (optional), relayed locally through go2rtc, with the print's
+progress and the nozzle, bed and chamber temperatures beside the picture. No
+cloud, no Docker.
 
 **Runs quiet.** A three-state recording toggle; in **Off** the app drops the
 connection entirely so the NAS disks can sleep.
