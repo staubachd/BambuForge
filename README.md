@@ -467,6 +467,10 @@ Studio is watching, the relay gets silence. go2rtc needs TCP **1984** and UDP
 Not needed if you use the slicer reader above. `python tools/setup_cloud.py` signs
 in and stores a token.
 
+**Your own buttons.** Not a setting but a file: HTML in `instance/toolbar.html` is
+placed at the top right of the page, for a link to your own start page, say. The
+folder is git-ignored, so it stays on your machine.
+
 ---
 
 ## Updating

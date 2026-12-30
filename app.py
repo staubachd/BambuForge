@@ -36,7 +36,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
-from flask import Flask, Response, jsonify, request, send_file
+from flask import Flask, Response, jsonify, request
 
 import backup
 import bootstrap
@@ -2772,6 +2772,24 @@ logging.getLogger("werkzeug").setLevel(logging.WARNING)
 app = Flask(__name__)
 
 
+# Extra buttons for the page's top right corner that belong to one installation
+# and not to the project. instance/ is git-ignored, so they never get published.
+LOCAL_TOOLS = os.path.join(HERE, "instance", "toolbar.html")
+LOCAL_TOOLS_MARK = "<!-- local:tools -->"
+
+
+def _local_tools() -> str:
+    try:
+        with open(LOCAL_TOOLS, encoding="utf-8-sig") as fh:
+            return fh.read().strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as e:
+        # an ornament is no reason to withhold the dashboard
+        print(f"[page] {LOCAL_TOOLS} is unreadable, left out: {e}")
+        return ""
+
+
 @app.route("/")
 def index():
     """The dashboard, explicitly never cached.
@@ -2781,7 +2799,9 @@ def index():
     no matter how many times it is fixed. One local page load is cheap; a stale
     one costs an afternoon.
     """
-    resp = send_file(os.path.join(HERE, "dashboard.html"))
+    with open(os.path.join(HERE, "dashboard.html"), encoding="utf-8") as fh:
+        page = fh.read()
+    resp = Response(page.replace(LOCAL_TOOLS_MARK, _local_tools(), 1), mimetype="text/html")
     resp.headers["Cache-Control"] = "no-store, must-revalidate"
     return resp
 

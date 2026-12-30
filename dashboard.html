@@ -801,8 +801,8 @@
      NAV (t_layout checks it); a section's views are the tabs further down. -->
 <nav class="rail" id="sections" aria-label="Sections">
   <!-- the mark: the X2D as an isometric block - red top on two greys, the dark
-       window in the front face. Same drawing as the favicon and the MainForge
-       tile, so tab, launcher and app agree. -->
+       window in the front face. Same drawing as the favicon, so tab
+       and app agree. -->
   <span class="logo" title="BambuForge">
     <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
       <polygon points="16,3 27,9.5 16,16 5,9.5" fill="#ec3013"/>
@@ -841,9 +841,7 @@
         </div>
       </span>
       <button class="wbtn sq" id="ledBtn" type="button" title="Chamber light" disabled><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M15 14c.2-1 .7-1.7 1.4-2.5A5 5 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5A4.6 4.6 0 0 1 9 14"/></svg></button>
-      <!-- back to the MainForge start page. The href is set by the script:
-           MainForge lives on port 80 of whichever host this page was opened on -->
-      <a class="wbtn sq" id="mainforgeLink" href="/mainforge/" title="MainForge" aria-label="MainForge"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h6v6H1z" fill="var(--danger)"/><path d="M9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z" fill="currentColor"/></svg></a>
+      <!-- local:tools -->
     </div>
   </header>
 
@@ -2416,9 +2414,6 @@ $("langSeg").addEventListener("click", e=>{
 });
 applyStatic();
 
-// MainForge sits on the web station (port 80) of the same NAS, whatever name
-// or address this page was opened under
-$("mainforgeLink").href = location.protocol + "//" + location.hostname + "/mainforge/";
 $("themeSeg").addEventListener("click", e=>{
   const b = e.target.closest("button");
   if(!b) return;
